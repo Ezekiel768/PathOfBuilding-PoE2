@@ -3286,6 +3286,10 @@ return function(mod, flag, skill)
 ["warcry_count_power_from_enemies"] = {
 	flag("UsesWarcryPower", { type = "GlobalEffect", effectType = "Warcry" })
 },
+["dark_whispers_cry_gain_all_damage_%_as_chaos"] = {
+	mod("WhispersExtraChaosDamage", "BASE", nil),
+	flag("UsesWarcryPower", { type = "GlobalEffect", effectType = "Warcry" }),
+},
 ["chance_to_gain_1_more_charge_%"] = {
 	mod("AdditionalChargeChance", "BASE", nil)
 },
