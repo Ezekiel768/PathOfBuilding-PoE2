@@ -9,6 +9,7 @@ local t_insert = table.insert
 local t_remove = table.remove
 local t_concat = table.concat
 local m_max = math.max
+local m_min = math.min
 local s_format = string.format
 
 local calcs = require("Modules.Calcs")
@@ -96,6 +97,10 @@ function RotationTabClass:RotationTab(build)
 	self.controls.result = new("LabelControl"):LabelControl({ "TOPLEFT", self.anchorRotation, "TOPLEFT" }, { 384, 10, 0, 16 }, function()
 		return self:GetResultText()
 	end)
+	self.controls.notCounted = new("LabelControl"):LabelControl({ "TOPLEFT", self.anchorRotation, "TOPLEFT" }, { 338, 62, 0, 16 }, function()
+		return self:GetNotCountedText()
+	end)
+	self.notCountedTooltip = new("Tooltip"):Tooltip()
 
 	-- Steps
 	self.stepInfo = { }
@@ -221,7 +226,7 @@ end
 -- Details of the selected step, effect or counter
 
 function RotationTabClass:NewDetailAnchor(kind)
-	local anchor = new("Control"):Control({ "TOPLEFT", self.anchorRotation, "TOPLEFT" }, { 334, 66, 0, 0 })
+	local anchor = new("Control"):Control({ "TOPLEFT", self.anchorRotation, "TOPLEFT" }, { 334, 86, 0, 0 })
 	anchor.shown = function() return self.rotation ~= nil and self.selKind == kind end
 	local function addLabel(name, x, y, text, shown)
 		self.controls[name] = new("LabelControl"):LabelControl({ "TOPLEFT", anchor, "TOPLEFT" }, { x, y + 2, 0, 16 }, "^7" .. text)
@@ -974,6 +979,41 @@ function RotationTabClass:GetResultText()
 	return text
 end
 
+-- Names the damage that is not in the result, the largest first
+function RotationTabClass:GetNotCountedText()
+	local result = self.rotation.enabled and self.results[self.rotation]
+	local notCounted = result and result.notCounted or { }
+	local names = { }
+	for index = 1, m_min(#notCounted, 5) do
+		local entry = notCounted[index]
+		names[index] = (entry.kind == "Triggered" or entry.kind == "Totem") and entry.name or s_format("%s (%s)", entry.kind, entry.name)
+	end
+	if not names[1] then
+		return ""
+	end
+	return colorCodes.WARNING .. "Not counted: ^7" .. t_concat(names, ", ") .. (#notCounted > #names and s_format(" and %d more", #notCounted - #names) or "")
+end
+
+function RotationTabClass:DrawNotCountedTooltip(viewPort)
+	local control = self.controls.notCounted
+	if main.popups[1] or not control:IsShown() or self:GetNotCountedText() == "" or not control:IsMouseInBounds() then
+		return
+	end
+	local tooltip = self.notCountedTooltip
+	tooltip:Clear()
+	tooltip:AddLine(16, "^7Damage that is not part of the DPS")
+	tooltip:AddLine(14, "^8With PoB's own DPS for each skill alone, not for this rotation.")
+	tooltip:AddSeparator(10)
+	for _, entry in ipairs(self.results[self.rotation].notCounted) do
+		tooltip:AddLine(14, s_format("^7%s: %s  ^8%s", entry.kind, entry.name, formatNumSep(s_format("%d", entry.dps))))
+	end
+	local x, y = control:GetPos()
+	local width, height = control:GetSize()
+	SetDrawLayer(nil, 100)
+	tooltip:Draw(x, y, width, height, viewPort)
+	SetDrawLayer(nil, 0)
+end
+
 function RotationTabClass:AddUseTooltip(tooltip, use, total)
 	tooltip:AddLine(16, "^7" .. use.name)
 	tooltip:AddLine(14, s_format("^8%.2f s to %.2f s", use.start - total.from, use.finish - total.from))
@@ -1253,4 +1293,5 @@ function RotationTabClass:Draw(viewPort, inputEvents)
 	end
 	self.controls.timeline:SetTotal(total)
 	self:DrawControls(viewPort)
+	self:DrawNotCountedTooltip(viewPort)
 end

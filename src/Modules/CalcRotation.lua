@@ -181,6 +181,18 @@ local function getHitsPerUse(output, env)
 	return hits
 end
 
+-- PoB's own DPS for damage of a skill that the rotation does not count
+local function getUncountedDamage(output, env)
+	return {
+		Poison = output.PoisonDPS or 0,
+		Ignite = output.IgniteDPS or 0,
+		["Damage over time"] = m_max(output.TotalDot or 0, output.TotalDotInstance or 0),
+		Decay = output.DecayDPS or 0,
+		Impale = output.ImpaleDPS or 0,
+		Minions = env.minion and env.minion.output.CombinedDPS or 0,
+	}
+end
+
 -- Turns the active effects into parameters. Effects of the rotation that are not active are switched off
 local function addEffectParameters(rotation, use, active)
 	local lines = { }
@@ -601,7 +613,44 @@ local function addUp(uses, from, to, repeats, calculateBleed)
 	return total
 end
 
--- Calculates a rotation. With errors there is no DPS, only the list of errors
+-- Enabled skills that deal damage by themselves (triggered skills, minions, totems) and are in no step
+---@param build Build
+---@param rotation Rotation
+---@param calculateUse function
+---@param add fun(kind: string, name: string, dps: number)
+local function addUnusedSkills(build, rotation, calculateUse, add)
+	local groups = build.skillsTab.socketGroupList
+	local isUsed = { }
+	for _, list in ipairs({ rotation.start or { }, rotation.steps }) do
+		for _, step in ipairs(list) do
+			while step do
+				if step.group then
+					isUsed[step.group] = isUsed[step.group] or { }
+					isUsed[step.group][step.skill or groups[step.group].mainActiveSkill or 1] = true
+				end
+				step = step.otherwise
+			end
+		end
+	end
+	for index, group in ipairs(groups) do
+		local weaponSet = build.skillsTab:GetSocketGroupWeaponSet(group)
+		for skillIndex, skill in ipairs(group.enabled and group.displaySkillList or { }) do
+			local flags = skill.activeEffect.statSet.skillFlags
+			local isTriggered = skill.skillTypes[SkillType.Triggered] or skill.skillTypes[SkillType.InbuiltTrigger] or skill.skillData.triggered
+			local kind = skill.minion and "Minions" or flags.totem and "Totem" or isTriggered and "Triggered"
+			if kind and not (isUsed[index] and isUsed[index][skillIndex]) and group["set" .. weaponSet] ~= false then
+				local output, env = calculateUse({ group = index, skill = skillIndex, weaponSet = weaponSet })
+				-- A skill that another skill of its group sets off does nothing if no step uses that group
+				if kind ~= "Triggered" or isUsed[index] or skillIndex == 1 or env.player.mainSkill.activeEffect.statSet.skillFlags.triggered then
+					add(kind, skill.activeEffect.grantedEffect.name, (env.minion and env.minion.output or output).CombinedDPS or 0)
+				end
+			end
+		end
+	end
+end
+
+-- Calculates a rotation. With errors there is no DPS, only the list of errors.
+-- result.notCounted names the damage of the build that is not part of the DPS, with PoB's own DPS for it
 ---@param build Build
 ---@param rotation Rotation
 ---@param onCalculation function? called after every calculation, when the build is in its normal state
@@ -646,6 +695,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 				bleedCount = bleedChance * (output.DpsMultiplier or 1) * hitsPerUse,
 				bleedDuration = output.BleedDuration or 0,
 				bleedDPS = { },
+				uncounted = getUncountedDamage(output, env),
 			}
 		end
 		return cache[key]
@@ -689,5 +739,29 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		result.fight = addUp(fight.uses, 0, rotation.fightLength, false, calculateBleed)
 		result.fight.effects = fight.effects
 	end
+
+	result.notCounted = { }
+	local entries = { }
+	local function addNotCounted(kind, name, dps)
+		local key = kind .. "|" .. name
+		if dps > 0 and not entries[key] then
+			entries[key] = { kind = kind, name = name, dps = dps }
+			t_insert(result.notCounted, entries[key])
+		elseif dps > 0 then
+			entries[key].dps = m_max(entries[key].dps, dps)
+		end
+	end
+	for _, useResult in pairs(cache) do
+		for kind, dps in pairs(useResult.uncounted) do
+			addNotCounted(kind, useResult.name, dps)
+		end
+	end
+	addUnusedSkills(build, rotation, calculateUse, addNotCounted)
+	t_sort(result.notCounted, function(a, b)
+		if a.dps ~= b.dps then
+			return a.dps > b.dps
+		end
+		return a.kind .. a.name < b.kind .. b.name
+	end)
 	return result
 end
