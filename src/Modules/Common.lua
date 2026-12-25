@@ -911,7 +911,8 @@ end
 
 -- Generate a UUID for a skill
 function cacheSkillUUID(skill, env)
-	local strName = skill.activeEffect.grantedEffect.name:gsub("%s+", "") -- strip spaces
+	-- Skills granted by the same gem can share a name, such as throwing a Trap and the skill it Triggers
+	local strName = skill.activeEffect.grantedEffect.id
 	local strSlotName = (skill.socketGroup and skill.socketGroup.slot and skill.socketGroup.slot:upper() or "NO_SLOT"):gsub("%s+", "") -- strip spaces
 	local slotIndx = 1
 	local groupIdx = 1

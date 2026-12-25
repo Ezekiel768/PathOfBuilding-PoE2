@@ -66,4 +66,17 @@ describe("TestTrapKeyword", function()
 		selectSkill("FireTrapThrowPlayer")
 		assert.is_near(baseCooldown / 2, build.calcsTab.mainOutput.Cooldown, 0.01)
 	end)
+
+	it("limits the skill a Trap Triggers to the rate the Trap is thrown at", function()
+		setupFireTrap()
+		selectSkill("FireTrapThrowPlayer")
+		local cooldown = build.calcsTab.mainOutput.Cooldown
+		local throwRate = build.calcsTab.mainOutput.Speed
+		assert.is_near(1 / cooldown, throwRate, 0.001)
+
+		selectSkill("FireTrapPlayer")
+		local output = build.calcsTab.mainOutput
+		assert.are.equals(throwRate, output.Speed)
+		assert.is_near(output.AverageDamage * throwRate, output.TotalDPS, 0.01)
+	end)
 end)
