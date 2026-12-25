@@ -245,6 +245,41 @@ describe("ImportTab", function()
 		assert.is_false(not not spec.nodes[52395].modList:Flag(nil, "BreachFlameOnlyPurple"))
 	end)
 
+	it("uses the stats to tell apart imported options with the same name", function()
+		local spec = build.spec
+		local ascendancy = spec.tree.internalAscendNameMap.Shadow2
+		spec:SelectClass(ascendancy.classId)
+		spec:SelectAscendClass(ascendancy.ascendClassId)
+		local forgeHashes = { 15622 }
+		for _, node in ipairs(spec.nodes[15622].path) do
+			table.insert(forgeHashes, node.id)
+		end
+		local function importOption(nodeId, hashes, stats)
+			build.importTab:ImportPassiveTreeAndJewels({
+				name = "Same Name Test",
+				class = "Shadow2",
+				league = "Test",
+				level = 90,
+				jewels = { },
+				passives = {
+					hashes = hashes,
+					specialisations = { },
+					skill_overrides = { [tostring(nodeId)] = { name = build.spec.tree.nodes[nodeId].options[1].name, stats = stats } },
+					jewel_data = { },
+					quest_stats = { },
+				},
+			})
+			return build.spec.hashOverrides[nodeId].variantEffectId
+		end
+
+		assert.are.equals(57480, importOption(64768, { 64768 }, { "30% increased Mana Recovery from [Flask|Flasks]" }))
+		assert.are.equals(37114, importOption(64768, { 64768 }, { "30% increased Life Recovery from [Flask|Flasks]" }))
+		assert.are.equals(37114, importOption(64768, { 64768 }, nil))
+		for _, option in ipairs(build.spec.tree.nodes[15622].options) do
+			assert.are.equals(option.effectId, importOption(15622, forgeHashes, option.stats))
+		end
+	end)
+
 	it("applies imported variants before pruning variant-dependent allocations", function()
 		local spec = build.spec
 		local ascendancy = spec.tree.internalAscendNameMap.Duelist1
