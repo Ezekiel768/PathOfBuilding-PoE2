@@ -2645,6 +2645,12 @@ return function(mod, flag, skill)
 ["number_of_additional_traps_to_throw"] = {
 	mod("TrapThrowCount", "BASE", nil)
 },
+["base_number_of_additional_traps_to_attempt_to_throw"] = {
+	mod("TrapThrowCount", "BASE", nil),
+},
+["support_multithrow_damage_+%_final"] = {
+	mod("Damage", "MORE", nil),
+},
 -- Mine
 ["number_of_additional_remote_mines_allowed"] = {
 	mod("ActiveMineLimit", "BASE", nil),
