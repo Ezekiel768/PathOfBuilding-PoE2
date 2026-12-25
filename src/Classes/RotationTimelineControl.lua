@@ -1,7 +1,7 @@
 -- Path of Building
 --
 -- Class: Rotation Timeline Control
--- Shows the skill uses, effects and bleeding of a calculated rotation over time.
+-- Shows the skill uses, effects and ailments of a calculated rotation over time.
 --
 local ipairs = ipairs
 local pairs = pairs
@@ -84,16 +84,26 @@ function RotationTimelineClass:SetTotal(total)
 			addBar(row, interval.start, interval.finish)
 		end
 	end
-	local bleed = { label = "Bleeding", bars = { }, color = { 0.55, 0.15, 0.15 } }
+	local ailmentRows = {
+		{ kind = "bleed", label = "Bleeding", bars = { }, color = { 0.55, 0.15, 0.15 } },
+		{ kind = "poison", label = "Poison", bars = { }, color = { 0.3, 0.45, 0.1 } },
+		{ kind = "ignite", label = "Ignite", bars = { }, color = { 0.65, 0.35, 0.1 } },
+	}
+	local rowByKind = { }
+	for _, row in ipairs(ailmentRows) do
+		rowByKind[row.kind] = row
+	end
 	for _, group in ipairs(total.ailments) do
 		for _, interval in ipairs(group.intervals) do
 			if interval.finish > total.from and interval.start < total.to then
-				addBar(bleed, interval.start, interval.finish)
+				addBar(rowByKind[group.kind], interval.start, interval.finish)
 			end
 		end
 	end
-	if bleed.bars[1] then
-		t_insert(self.rows, bleed)
+	for _, row in ipairs(ailmentRows) do
+		if row.bars[1] then
+			t_insert(self.rows, row)
+		end
 	end
 end
 
