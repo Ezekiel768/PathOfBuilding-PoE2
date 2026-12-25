@@ -7688,6 +7688,12 @@ skills["SupportOverchannelPlayer"] = {
 			label = "Overchannel",
 			incrementalEffectiveness = 0.054999999701977,
 			statDescriptionScope = "gem_stat_descriptions",
+			statMap = {
+				["support_overflowing_channel_damage_+%_final"] = {
+					mod("Damage", "MORE", nil, 0, 0, { type = "Condition", var = "Overchannel" }, { type = "SkillType", skillType = SkillType.Channel }),
+					mod("Damage", "MORE", nil, 0, 0, { type = "Condition", var = "Overchannel" }, { type = "SkillType", skillType = SkillType.Channel, neg = true }, { type = "SkillType", skillType = SkillType.Triggered, neg = true }, { type = "GlobalEffect", effectType = "Buff", effectName = "Overchannel", unscalable = true }),
+				},
+			},
 			baseFlags = {
 			},
 			constantStats = {
