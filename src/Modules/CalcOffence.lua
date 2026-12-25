@@ -2012,6 +2012,9 @@ function calcs.offence(env, actor, activeSkill)
 			t_insert(breakdown.Cooldown, s_format("= %.3fs", output.Cooldown))
 		end
 	end
+	if activeSkill.skillTypes[SkillType.ThrowsTrap] then
+		output.TrapThrowCount = calcLib.val(skillModList, "TrapThrowCount", skillCfg)
+	end
 	if skillData.storedUses then
 		local baseUses = skillData.storedUses
 		local additionalUses = skillModList:Sum("BASE", skillCfg, "AdditionalCooldownUses")

@@ -914,7 +914,7 @@ return {
 		{ modName = "TrapThrowingSpeed", cfg = "skill" },
 	}, },
 	{ label = "Trap Throw Time", flag = "trap", { format = "{2:output:TrapThrowingTime}s", { breakdown = "TrapThrowingTime" }, }, },
-	{ label = "Avg. Traps per Throw", flag = "trap", { format = "{2:output:TrapThrowCount}", { modName = "TrapThrowCount", cfg = "skill"}, }, },
+	{ label = "Avg. Traps per Throw", haveOutput = "TrapThrowCount", { format = "{2:output:TrapThrowCount}", { modName = "TrapThrowCount", cfg = "skill"}, }, },
 	{ label = "Trap Trigg. Radius", flag = "trap", { format = "{1:output:TrapTriggerRadiusMetre}m",
 		{ breakdown = "TrapTriggerRadius" },
 		{ label = "Area of Effect modifiers", modName = "TrapTriggerAreaOfEffect", cfg = "skill" },
