@@ -448,6 +448,10 @@ local configSettings = {
 		modList:NewMod("Multiplier:StoicismSeconds", "BASE", m_min(m_max(val, 0), 20), "Config")
 		modList:NewMod("Multiplier:StoicismCap", "BASE", 20, "Config")
 	end },
+	{ label = "Overchannel:", ifSkill = "Overchannel" },
+	{ var = "overchannelActive", type = "check", label = "Is Overchannel active?", ifSkill = "Overchannel", tooltip = "Applies to the supported Channelling Skill, and to the next non-Channelling Skill you use after Channelling.", apply = function(val, modList, enemyModList)
+		modList:NewMod("Condition:Overchannel", "FLAG", true, "Config")
+	end },
 	{ label = "Parry:", ifFlag = "CanParry" },
 	{ var = "parryActive", type = "check", label = "Enemy has Parry Debuff", ifFlag = "CanParry", tooltip = "Parried enemies cannot Evade Attacks and take 50% more Attack Damage.", apply = function(val, modList, enemyModList)
 		modList:NewMod("Condition:ParryActive", "FLAG", true, "Config", { type = "Condition", var = "CannotParry", neg = true })
