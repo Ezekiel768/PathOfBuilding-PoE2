@@ -590,6 +590,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 	end
 
 	-- Build calculation output tables
+	wipeGlobalCache() -- Results of a build opened before would leave the skill lists of this one empty
 	self.outputRevision = 1
 	self.calcsTab:BuildOutput()
 	self:RefreshStatList()
