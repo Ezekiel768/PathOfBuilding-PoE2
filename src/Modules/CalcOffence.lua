@@ -3719,9 +3719,36 @@ function calcs.offence(env, actor, activeSkill)
 
 		if env.mode_buffs then
 			-- Iterative over all the active skills to account for exerted attacks provided by warcries
-			if not activeSkill.skillTypes[SkillType.NeverExertable] and not activeSkill.skillTypes[SkillType.Triggered] and not activeSkill.skillTypes[SkillType.OtherThingUsesSkill] and not activeSkill.skillTypes[SkillType.Retaliation] then
+			if not activeSkill.skillTypes[SkillType.NeverExertable] and not activeSkill.skillTypes[SkillType.OtherThingUsesSkill] and not activeSkill.skillTypes[SkillType.Retaliation] then
 				for index, value in ipairs(actor.activeSkillList) do
-					if value.activeEffect.grantedEffect.name == "Ancestral Cry" and activeSkill.skillTypes[SkillType.MeleeSingleTarget] and not globalOutput.AncestralCryCalculated then
+					if value.activeEffect.grantedEffect.name == "Whispers of the Damned" and activeSkill.skillTypes[SkillType.Attack] and env.modDB:Sum("BASE", nil, "NumWhispersoftheDamnedEmpowers") > 0 and not globalOutput.WhispersCalculated then
+						globalOutput.CreateWarcryOffensiveCalcSection = true
+						globalOutput.WhispersCooldown = calcSkillCooldown(value.skillModList, value.skillCfg, value.skillData)
+						globalOutput.WhispersCastTime = calcWarcryCastTime(value.skillModList, value.skillCfg, value.skillData, actor)
+						globalOutput.WhispersEmpoweredCount = env.modDB:Sum("BASE", nil, "NumWhispersoftheDamnedEmpowers")
+						local baseUptimeRatio = m_min((globalOutput.WhispersEmpoweredCount / globalOutput.Speed) / (globalOutput.WhispersCooldown + globalOutput.WhispersCastTime), 1) * 100
+						local storedUses = value.skillData.storedUses or 0 + value.skillModList:Sum("BASE", value.skillCfg, "AdditionalCooldownUses")
+						globalOutput.WhispersUptimeRatio = m_min(100, baseUptimeRatio * storedUses)
+						globalOutput.GlobalWarcryUptimeRatio = globalOutput.GlobalWarcryUptimeRatio + globalOutput.WhispersUptimeRatio
+						if globalBreakdown then
+							globalBreakdown.WhispersUptimeRatio = { }
+							t_insert(globalBreakdown.WhispersUptimeRatio, s_format("(%.2f ^8(number of empowered)", globalOutput.WhispersEmpoweredCount))
+							t_insert(globalBreakdown.WhispersUptimeRatio, s_format("/ %.2f) ^8(attacks per second)", globalOutput.Speed))
+							if globalOutput.WhispersCastTime > 0 then
+								t_insert(globalBreakdown.WhispersUptimeRatio, s_format("/ (%.2f ^8(warcry cooldown)", globalOutput.WhispersCooldown))
+								t_insert(globalBreakdown.WhispersUptimeRatio, s_format("+ %.2f) ^8(warcry cast time)", globalOutput.WhispersCastTime))
+							else
+								t_insert(globalBreakdown.WhispersUptimeRatio, s_format("/ %.2f ^8(average warcry cooldown)", globalOutput.WhispersCooldown))
+							end
+							t_insert(globalBreakdown.WhispersUptimeRatio, s_format("= %d%%", globalOutput.WhispersUptimeRatio))
+						end
+						local whispersUptime = activeSkill.skillModList:Flag(nil, "Condition:WarcryMaxHit") and 100 or globalOutput.WhispersUptimeRatio
+						local whispersGainAsChaos = value.skillModList:Sum("BASE", value.skillCfg, "WhispersExtraChaosDamage")
+						skillModList:NewMod("DamageGainAsChaos", "BASE", whispersGainAsChaos * whispersUptime / 100, "Uptime Scaled Whispers of the Damned", ModFlag.Attack)
+						globalOutput.WhispersCalculated = true
+					elseif activeSkill.skillTypes[SkillType.Triggered] then
+						-- Whispers of the Damned is the only warcry that empowers triggered attacks
+					elseif value.activeEffect.grantedEffect.name == "Ancestral Cry" and activeSkill.skillTypes[SkillType.MeleeSingleTarget] and not globalOutput.AncestralCryCalculated then
 						globalOutput.AncestralCryDuration = calcSkillDuration(value.skillModList, value.skillCfg, value.skillData, env, enemyDB)
 						globalOutput.AncestralCryCooldown = calcSkillCooldown(value.skillModList, value.skillCfg, value.skillData)
 						globalOutput.AncestralCryCastTime = calcWarcryCastTime(value.skillModList, value.skillCfg, value.skillData, actor)
@@ -3919,7 +3946,9 @@ function calcs.offence(env, actor, activeSkill)
 					end
 				end
 
-				if activeSkill.skillModList:Flag(nil, "Condition:WarcryMaxHit") then
+				if activeSkill.skillTypes[SkillType.Triggered] and not globalOutput.WhispersCalculated then
+					-- Not empowered by any warcry
+				elseif activeSkill.skillModList:Flag(nil, "Condition:WarcryMaxHit") then
 					globalOutput.AilmentWarcryEffect = globalOutput.MaxOffensiveWarcryEffect
 					skillData.showAverage = true
 					skillFlags.showAverage = true
@@ -3988,7 +4017,7 @@ function calcs.offence(env, actor, activeSkill)
 		-- Ancestrally Boosted attacks are also Empowered, so we need to check for the highest uptime among both lists
 		-- we can use these ratio flags to max the uptime for attacks/skills that guarantee Ancestrally Boosted or Empowered in specific cases like Crescendo III
 		local maxEmpoweredUptimeRatio = (skillModList:Flag(cfg, "MaxBoostedUptimeRatio") or skillModList:Flag(cfg, "MaxEmpoweredUptimeRatio")) and 100
-		local warcryList = { "InfernalCryUptimeRatio" }
+		local warcryList = { "InfernalCryUptimeRatio", "WhispersUptimeRatio" }
 		local ancestralBoostList = { "AncestralEmpowermentCombinedUptimeRatio", "AncestralEmpowermentUptimeRatio", "FistOfWarUptimeRatio", "AncestralCallUptimeRatio" }
 		local combinedList = {}
 		for _, ratio in ipairs(warcryList) do
