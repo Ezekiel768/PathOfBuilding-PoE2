@@ -3,6 +3,9 @@
 -- Module: Calc Rotation
 -- Calculates a chain of skill uses. Every use is an ordinary calculation with its own parameters;
 -- this module only decides the parameters, places the uses in time and adds up the results.
+-- A use has a list of damage events, which can go on after the use itself:
+--   { kind = "hit", time, count, result }              count hits that land at one moment
+--   { kind = "bleed", start, finish, count, result }   damage over time from count applications
 --
 
 ---@class Calcs
@@ -39,6 +42,7 @@ local MAX_LOOPS = 200
 ---@field modifiers string?
 ---@field groups number[]? socket groups that are only enabled while the effect is active
 ---@field extraHits number? hits added to each use, entered by the player
+---@field onEnemy boolean? counts for hits that land while it is active (default: for uses that start while it is active)
 
 ---@class RotationCounter
 ---@field name string
@@ -177,6 +181,18 @@ local function getHitsPerUse(output, env)
 	return hits
 end
 
+-- PoB's own DPS for damage of a skill that the rotation does not count
+local function getUncountedDamage(output, env)
+	return {
+		Poison = output.PoisonDPS or 0,
+		Ignite = output.IgniteDPS or 0,
+		["Damage over time"] = m_max(output.TotalDot or 0, output.TotalDotInstance or 0),
+		Decay = output.DecayDPS or 0,
+		Impale = output.ImpaleDPS or 0,
+		Minions = env.minion and env.minion.output.CombinedDPS or 0,
+	}
+end
+
 -- Turns the active effects into parameters. Effects of the rotation that are not active are switched off
 local function addEffectParameters(rotation, use, active)
 	local lines = { }
@@ -203,6 +219,13 @@ local function addEffectParameters(rotation, use, active)
 		end
 	end
 	use.modifiers = lines[1] and t_concat(lines, "\n")
+end
+
+-- The hits of one skill part in a use, before it is known what they deal
+---@param use table
+---@return table[] events
+function calcs.getRotationHits(use)
+	return { { kind = "hit", time = use.finish } }
 end
 
 local function getWeaponSet(build, step)
@@ -280,6 +303,7 @@ local function runTimeline(build, rotation, calculate, isDone)
 	local shownEffects = { }
 	local effectEnd, cooldownEnd, counterValue = { }, { }, { }
 	local bleedEnd = 0
+	local flying = { } -- hits that have not landed yet
 	local weaponSet
 	for _, effect in ipairs(rotation.effects or { }) do
 		effectByName[effect.name] = effect
@@ -290,6 +314,57 @@ local function runTimeline(build, rotation, calculate, isDone)
 	end
 	for _, counter in ipairs(rotation.counters or { }) do
 		counterValue[counter.name] = counter.start or 0
+	end
+
+	local function cooldownKey(step)
+		return "cooldown" .. step.group .. "." .. tostring(step.skill)
+	end
+
+	-- Effects on you count from the start of the use, effects on the enemy when the hit lands
+	local function setActiveEffects(target, moment, started)
+		target.active, target.effects, target.hits = { }, { }, 1
+		for _, effect in ipairs(rotation.effects or { }) do
+			local isActive = (effectEnd[effect.name] or 0) > moment + EPSILON
+			if started and not effect.onEnemy then
+				isActive = started[effect.name]
+			end
+			if isActive then
+				target.active[effect.name] = true
+				t_insert(target.effects, effect.name)
+				target.hits = target.hits + (effect.extraHits or 0)
+			end
+		end
+	end
+
+	-- Lands every hit up to a moment, with the state of the enemy at that time
+	local function landHits(moment)
+		while true do
+			local time = m_huge
+			for _, event in ipairs(flying) do
+				time = m_min(time, event.time)
+			end
+			if time > moment + EPSILON then
+				return
+			end
+			local later = { }
+			for _, event in ipairs(flying) do
+				if event.time > time + EPSILON then
+					t_insert(later, event)
+				else
+					local use = event.use
+					setActiveEffects(use, event.time, use.active)
+					local result = calculate(use.step, use.weaponSet, use.step.parts and use.step.parts[event.part], use.active, use.bleeding)
+					event.result, event.count = result, use.hits
+					use.parts[event.part] = result
+					if result.bleedCount > 0 then
+						local bleed = { kind = "bleed", use = use, result = result, start = event.time, finish = event.time + result.bleedDuration, count = result.bleedCount * event.count }
+						t_insert(use.events, bleed)
+						bleedEnd = m_max(bleedEnd, bleed.finish)
+					end
+				end
+			end
+			flying = later
+		end
 	end
 
 	local function getState()
@@ -304,12 +379,11 @@ local function runTimeline(build, rotation, calculate, isDone)
 		for name, value in pairs(counterValue) do
 			t_insert(state, s_format("%s=%.6f", name, value))
 		end
+		for _, event in ipairs(flying) do
+			t_insert(state, s_format("hit%s.%d.%s=%.6f", cooldownKey(event.use.step), event.part, t_concat(event.use.effects, ","), event.time - timeline.time))
+		end
 		t_sort(state)
 		return t_concat(state, "|")
-	end
-
-	local function cooldownKey(step)
-		return "cooldown" .. step.group .. "." .. tostring(step.skill)
 	end
 
 	local function useStep(step, isStart)
@@ -331,7 +405,7 @@ local function runTimeline(build, rotation, calculate, isDone)
 			end
 		end
 
-		local use = { step = step, isStart = isStart, waited = waited, hit = 0, bleed = 0, effects = { }, parts = { }, ailments = { } }
+		local use = { step = step, isStart = isStart, waited = waited, parts = { }, events = { } }
 		if step.group then
 			use.weaponSet = getWeaponSet(build, step)
 			if weaponSet and weaponSet ~= use.weaponSet then
@@ -340,23 +414,14 @@ local function runTimeline(build, rotation, calculate, isDone)
 			weaponSet = use.weaponSet
 		end
 		use.start = timeline.time
-		local active = { }
-		local hits = 1
-		for _, effect in ipairs(rotation.effects or { }) do
-			if (effectEnd[effect.name] or 0) > use.start + EPSILON then
-				active[effect.name] = true
-				t_insert(use.effects, effect.name)
-				hits = hits + (effect.extraHits or 0)
-			end
-		end
-		use.hits = hits
+		setActiveEffects(use, use.start)
+		use.bleeding = bleedEnd > use.start + EPSILON -- whether the enemy bleeds; the same for all hits of the use
 		use.time = 0
 		if step.group then
 			for _, part in ipairs(step.parts or { false }) do
-				local result = calculate(step, use.weaponSet, part or nil, active, bleedEnd > use.start + EPSILON)
+				local result = calculate(step, use.weaponSet, part or nil, use.active, use.bleeding)
 				use.name = result.name
 				use.time = m_max(use.time, result.time)
-				use.hit = use.hit + result.hit * hits
 				use.lifeCost = result.lifeCost
 				use.cooldown = result.cooldown
 				t_insert(use.parts, result)
@@ -371,12 +436,14 @@ local function runTimeline(build, rotation, calculate, isDone)
 			cooldownEnd[cooldownKey(step)] = use.start + use.cooldown
 		end
 
-		for _, result in ipairs(use.parts) do
-			if result.bleedCount > 0 then
-				t_insert(use.ailments, { use = use, result = result, start = use.finish, finish = use.finish + result.bleedDuration, count = result.bleedCount * hits })
-				bleedEnd = m_max(bleedEnd, use.finish + result.bleedDuration)
+		for part in ipairs(use.parts) do
+			for _, event in ipairs(calcs.getRotationHits(use)) do
+				event.use, event.part = use, part
+				t_insert(use.events, event)
+				t_insert(flying, event)
 			end
 		end
+		landHits(use.finish)
 		for name in pairs(step.needs or { }) do
 			counterValue[name] = 0
 		end
@@ -412,7 +479,7 @@ local function runTimeline(build, rotation, calculate, isDone)
 		end
 	end
 	timeline.loopStart = timeline.time
-	while not isDone(timeline, getState) do
+	local function runLoop()
 		local before = timeline.time
 		for _, step in ipairs(rotation.steps) do
 			for _ = 1, step.uses or 1 do
@@ -428,11 +495,22 @@ local function runTimeline(build, rotation, calculate, isDone)
 				end
 			end
 			if readyAt == m_huge then
-				return nil, "No step of the loop can be used"
+				return false
 			end
 			timeline.time = readyAt
 		end
+		landHits(timeline.time)
+		return true
+	end
+	while not isDone(timeline, getState) do
+		if not runLoop() then
+			return nil, "No step of the loop can be used"
+		end
 		timeline.loops = timeline.loops + 1
+	end
+	timeline.finish = timeline.time
+	-- Hits still on their way land in the loops after this one
+	while flying[1] and flying[1].use.finish <= timeline.finish + EPSILON and runLoop() do
 	end
 	return timeline
 end
@@ -448,27 +526,23 @@ local function getCoveredTime(intervals)
 	return covered
 end
 
--- Adds up the uses that finish between two moments. If the pattern repeats, ailments of earlier repeats still count
-local function addUp(uses, from, to, repeats, calculateBleed)
-	local total = { from = from, to = to, time = to - from, uses = { }, hit = 0, bleed = 0 }
+-- Adds up the damage over time of one kind between two moments and gives it to the uses it came from
+local function addDamageOverTime(total, kind, repeats, calculateDPS)
+	local from, to = total.from, total.to
 	local groups, byResult = { }, { }
-	for _, original in ipairs(uses) do
-		if original.finish > from + EPSILON and original.finish <= to + EPSILON or repeats and original.start >= from - EPSILON and original.finish <= to + EPSILON then
-			local use = copyTable(original, true)
-			use.bleed = 0
-			total.hit = total.hit + use.hit
-			t_insert(total.uses, use)
-			for _, ailment in ipairs(use.ailments) do
-				local group = byResult[ailment.result]
+	for _, use in ipairs(total.uses) do
+		for _, event in ipairs(use.events) do
+			if event.kind == kind and (repeats or event.start <= to + EPSILON) then
+				local group = byResult[event.result]
 				if not group then
-					group = { result = ailment.result, intervals = { }, stackTime = 0 }
-					byResult[ailment.result] = group
+					group = { result = event.result, intervals = { }, stackTime = 0 }
+					byResult[event.result] = group
 					t_insert(groups, group)
 				end
-				group.stackTime = group.stackTime + ailment.count * (ailment.finish - ailment.start)
-				local copies = repeats and m_ceil((ailment.finish - from) / total.time) or 0
+				group.stackTime = group.stackTime + event.count * (event.finish - event.start)
+				local copies = repeats and m_ceil((event.finish - from) / total.time) or 0
 				for i = 0, copies do
-					local interval = { use = use, start = ailment.start - i * total.time, finish = ailment.finish - i * total.time }
+					local interval = { use = use, start = event.start - i * total.time, finish = event.finish - i * total.time }
 					if repeats then
 						interval.start, interval.finish = m_max(interval.start, from), m_min(interval.finish, to)
 					end
@@ -483,7 +557,7 @@ local function addUp(uses, from, to, repeats, calculateBleed)
 	local moments = { from, to }
 	for _, group in ipairs(groups) do
 		group.count = group.stackTime / getCoveredTime(group.intervals)
-		group.dps = calculateBleed(group.result, group.count)
+		group.dps = calculateDPS(group.result, group.count)
 		for _, interval in ipairs(group.intervals) do
 			t_insert(moments, m_min(m_max(interval.start, from), to))
 			t_insert(moments, m_min(m_max(interval.finish, from), to))
@@ -491,7 +565,7 @@ local function addUp(uses, from, to, repeats, calculateBleed)
 	end
 	t_sort(moments)
 	t_sort(groups, function(a, b) return a.dps > b.dps end)
-	-- Only the strongest skill's ailment deals damage at any time
+	-- Only the strongest skill's damage over time counts at any moment
 	for i = 1, #moments - 1 do
 		local start, finish = moments[i], moments[i + 1]
 		if finish > start then
@@ -505,21 +579,78 @@ local function addUp(uses, from, to, repeats, calculateBleed)
 				end
 				if source then
 					local damage = group.dps * (finish - start)
-					source.bleed = source.bleed + damage
-					total.bleed = total.bleed + damage
+					source[kind] = source[kind] + damage
+					total[kind] = total[kind] + damage
 					break
 				end
 			end
 		end
 	end
-	total.ailments = groups
+	return groups
+end
+
+-- Adds up the uses that finish between two moments. If the pattern repeats, what goes on after the end
+-- counts too, because the same happens in every repeat; otherwise only what lands before the end counts
+local function addUp(uses, from, to, repeats, calculateBleed)
+	local total = { from = from, to = to, time = to - from, uses = { }, hit = 0, bleed = 0 }
+	for _, original in ipairs(uses) do
+		if original.finish > from + EPSILON and original.finish <= to + EPSILON or repeats and original.start >= from - EPSILON and original.finish <= to + EPSILON then
+			local use = copyTable(original, true)
+			use.hit, use.bleed = 0, 0
+			for _, event in ipairs(use.events) do
+				if event.kind == "hit" and (repeats or event.time <= to + EPSILON) then
+					use.hit = use.hit + event.result.hit * event.count
+				end
+			end
+			total.hit = total.hit + use.hit
+			t_insert(total.uses, use)
+		end
+	end
+	total.ailments = addDamageOverTime(total, "bleed", repeats, calculateBleed)
 	total.hitDPS = total.hit / total.time
 	total.bleedDPS = total.bleed / total.time
 	total.dps = total.hitDPS + total.bleedDPS
 	return total
 end
 
--- Calculates a rotation. With errors there is no DPS, only the list of errors
+-- Enabled skills that deal damage by themselves (triggered skills, minions, totems) and are in no step
+---@param build Build
+---@param rotation Rotation
+---@param calculateUse function
+---@param add fun(kind: string, name: string, dps: number)
+local function addUnusedSkills(build, rotation, calculateUse, add)
+	local groups = build.skillsTab.socketGroupList
+	local isUsed = { }
+	for _, list in ipairs({ rotation.start or { }, rotation.steps }) do
+		for _, step in ipairs(list) do
+			while step do
+				if step.group then
+					isUsed[step.group] = isUsed[step.group] or { }
+					isUsed[step.group][step.skill or groups[step.group].mainActiveSkill or 1] = true
+				end
+				step = step.otherwise
+			end
+		end
+	end
+	for index, group in ipairs(groups) do
+		local weaponSet = build.skillsTab:GetSocketGroupWeaponSet(group)
+		for skillIndex, skill in ipairs(group.enabled and group.displaySkillList or { }) do
+			local flags = skill.activeEffect.statSet.skillFlags
+			local isTriggered = skill.skillTypes[SkillType.Triggered] or skill.skillTypes[SkillType.InbuiltTrigger] or skill.skillData.triggered
+			local kind = skill.minion and "Minions" or flags.totem and "Totem" or isTriggered and "Triggered"
+			if kind and not (isUsed[index] and isUsed[index][skillIndex]) and group["set" .. weaponSet] ~= false then
+				local output, env = calculateUse({ group = index, skill = skillIndex, weaponSet = weaponSet })
+				-- A skill that another skill of its group sets off does nothing if no step uses that group
+				if kind ~= "Triggered" or isUsed[index] or skillIndex == 1 or env.player.mainSkill.activeEffect.statSet.skillFlags.triggered then
+					add(kind, skill.activeEffect.grantedEffect.name, (env.minion and env.minion.output or output).CombinedDPS or 0)
+				end
+			end
+		end
+	end
+end
+
+-- Calculates a rotation. With errors there is no DPS, only the list of errors.
+-- result.notCounted names the damage of the build that is not part of the DPS, with PoB's own DPS for it
 ---@param build Build
 ---@param rotation Rotation
 ---@param onCalculation function? called after every calculation, when the build is in its normal state
@@ -564,6 +695,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 				bleedCount = bleedChance * (output.DpsMultiplier or 1) * hitsPerUse,
 				bleedDuration = output.BleedDuration or 0,
 				bleedDPS = { },
+				uncounted = getUncountedDamage(output, env),
 			}
 		end
 		return cache[key]
@@ -595,7 +727,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		return result
 	end
 	result.repeats = pattern ~= nil
-	result.sustained = addUp(timeline.uses, pattern and pattern.from or timeline.loopStart, timeline.time, result.repeats, calculateBleed)
+	result.sustained = addUp(timeline.uses, pattern and pattern.from or timeline.loopStart, timeline.finish, result.repeats, calculateBleed)
 	result.sustained.effects = timeline.effects
 	result.sustained.loops = pattern and pattern.loops or timeline.loops
 	result.dps = result.sustained.dps
@@ -607,5 +739,29 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		result.fight = addUp(fight.uses, 0, rotation.fightLength, false, calculateBleed)
 		result.fight.effects = fight.effects
 	end
+
+	result.notCounted = { }
+	local entries = { }
+	local function addNotCounted(kind, name, dps)
+		local key = kind .. "|" .. name
+		if dps > 0 and not entries[key] then
+			entries[key] = { kind = kind, name = name, dps = dps }
+			t_insert(result.notCounted, entries[key])
+		elseif dps > 0 then
+			entries[key].dps = m_max(entries[key].dps, dps)
+		end
+	end
+	for _, useResult in pairs(cache) do
+		for kind, dps in pairs(useResult.uncounted) do
+			addNotCounted(kind, useResult.name, dps)
+		end
+	end
+	addUnusedSkills(build, rotation, calculateUse, addNotCounted)
+	t_sort(result.notCounted, function(a, b)
+		if a.dps ~= b.dps then
+			return a.dps > b.dps
+		end
+		return a.kind .. a.name < b.kind .. b.name
+	end)
 	return result
 end
