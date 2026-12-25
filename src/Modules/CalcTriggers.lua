@@ -694,6 +694,7 @@ end
 ---@field triggerOverlapsDuration boolean? Triggered skill keeps hitting for its duration, overlapping with earlier triggers
 ---@field rateMult (fun(env: Env, actor: Actor): number?, string?)? Share of the triggers that use the selected effect
 ---@field fromSupport boolean? Only skills supported by the gem that grants the triggered skill can trigger it
+---@field fromSameGem boolean? Only skills granted by the same gem can trigger it
 ---@field allowTriggered boolean? Skills that are themselves triggered can trigger it
 ---@field chanceFromMods boolean? Chance to trigger comes from TriggerChance modifiers, such as ones that need an Ignited enemy
 ---@field sourceRate (fun(env: Env, actor: Actor, sourceData: CachedSkillData): number, string[])? Triggering events per second when they aren't the source's uses or hits, with breakdown lines
@@ -782,7 +783,8 @@ local function defaultTriggerHandler(env, actor, config)
 		else
 			isSource = isHitSource(env, candidate, config.sourceCond, nil, config.allowTriggered)
 		end
-		if candidate ~= skill and isSource and (not config.fromSupport or isSupportedBy(candidate, skill.activeEffect.srcInstance)) then
+		if candidate ~= skill and isSource and (not config.fromSupport or isSupportedBy(candidate, skill.activeEffect.srcInstance))
+			and (not config.fromSameGem or candidate.activeEffect.srcInstance == skill.activeEffect.srcInstance) then
 			source, sourceData = findTriggerSkill(env, candidate, source, sourceData, config.comparer or defaultComparer)
 		end
 	end
@@ -1181,11 +1183,27 @@ local configTable = {
 	["TriggeredCraterPlayer"] = { fromSupport = true, triggerOnUse = true, allowTriggered = true },
 }
 
+-- The skill a Trap Triggers is used once per throw, assuming one Trap of each throw hits
+---@type TriggerConfig
+local trapConfig = {
+	fromSameGem = true,
+	triggerOnUse = true,
+	sourceCond = function(skill)
+		return skill.skillTypes[SkillType.ThrowsTrap]
+	end,
+}
+
+---@param skill ActiveSkill
+---@return TriggerConfig?
+local function getTriggerConfig(skill)
+	return configTable[skill.activeEffect.grantedEffect.id] or (skill.skillTypes[SkillType.TriggeredByTrap] and trapConfig or nil)
+end
+
 -- Results of these skills depend on other skills, so they can't be cached by their own mods
 ---@param skill ActiveSkill
 ---@return boolean
 function calcs.hasTriggerConfig(skill)
-	return configTable[skill.activeEffect.grantedEffect.id] ~= nil
+	return getTriggerConfig(skill) ~= nil
 end
 
 ---@param env Env
@@ -1194,7 +1212,7 @@ function calcs.triggers(env, actor)
 	if not actor or getSkillFlags(env, actor.mainSkill).disable then
 		return
 	end
-	local triggerConfig = configTable[actor.mainSkill.activeEffect.grantedEffect.id]
+	local triggerConfig = getTriggerConfig(actor.mainSkill)
 	if triggerConfig then
 		local handler = triggerConfig.triggerHandler or defaultTriggerHandler
 		handler(env, actor, triggerConfig)
