@@ -373,6 +373,11 @@ function RotationTabClass:CreateEffectControls()
 		self.selValue.keepUp = state or nil
 		self:Changed()
 	end, "Active from the start and never ends, for buffs you refresh outside the rotation.")
+	addLabel("effectOnEnemyLabel", 164, 48, "On the Enemy:")
+	self.controls.effectOnEnemy = new("CheckBoxControl"):CheckBoxControl({ "TOPLEFT", anchor, "TOPLEFT" }, { 280, 48, 20 }, nil, function(state)
+		self.selValue.onEnemy = state or nil
+		self:Changed()
+	end, "An effect on you counts for skills you use while it is active.\nAn effect on the enemy counts for hits that land while it is active.")
 	addLabel("effectExtraHitsLabel", 0, 72, "Extra Hits:")
 	self.controls.effectExtraHits = self:NewNumberEdit(anchor, { 120, 72, 80, 20 }, function(value)
 		self.selValue.extraHits = value and value > 0 and value or nil
@@ -518,6 +523,7 @@ function RotationTabClass:RefreshDetails()
 		self.controls.effectName:SetText(value.name)
 		self.controls.effectDuration:SetText(value.duration or "")
 		self.controls.effectKeepUp.state = value.keepUp
+		self.controls.effectOnEnemy.state = value.onEnemy
 		self.controls.effectExtraHits:SetText(value.extraHits or "")
 		self.controls.effectModifiers:SetText(value.modifiers or "")
 		self:RefreshEffectConfig(value)
@@ -812,7 +818,7 @@ function RotationTabClass:GetCalculationInput(rotation)
 		for _, entry in ipairs(effect.config) do
 			config[entry.var] = entry.value
 		end
-		input.effects[index] = { source = effect, name = effectNames[effect.id], duration = effect.duration, keepUp = effect.keepUp, extraHits = effect.extraHits, modifiers = effect.modifiers, config = config, groups = groups }
+		input.effects[index] = { source = effect, name = effectNames[effect.id], duration = effect.duration, keepUp = effect.keepUp, onEnemy = effect.onEnemy, extraHits = effect.extraHits, modifiers = effect.modifiers, config = config, groups = groups }
 	end
 	for index, counter in ipairs(rotation.counters) do
 		counterNames[counter.id] = getUniqueName(counterNames, counter.name)
@@ -1080,7 +1086,7 @@ function RotationTabClass:Load(xml, fileName)
 				if child.elem == "Effect" then
 					local effect = {
 						id = tonumber(child.attrib.id), name = child.attrib.name or "", duration = tonumber(child.attrib.duration),
-						keepUp = child.attrib.keepUp == "true" or nil, extraHits = tonumber(child.attrib.extraHits), config = { }, groups = { },
+						keepUp = child.attrib.keepUp == "true" or nil, onEnemy = child.attrib.onEnemy == "true" or nil, extraHits = tonumber(child.attrib.extraHits), config = { }, groups = { },
 					}
 					local lines = { }
 					for _, entry in ipairs(child) do
@@ -1163,7 +1169,7 @@ function RotationTabClass:Save(xml)
 		} }
 		for _, effect in ipairs(rotation.effects) do
 			local child = { elem = "Effect", attrib = {
-				id = tostring(effect.id), name = effect.name, duration = toString(effect.duration), keepUp = toString(effect.keepUp), extraHits = toString(effect.extraHits),
+				id = tostring(effect.id), name = effect.name, duration = toString(effect.duration), keepUp = toString(effect.keepUp), onEnemy = toString(effect.onEnemy), extraHits = toString(effect.extraHits),
 			} }
 			for _, entry in ipairs(effect.config) do
 				t_insert(child, { elem = "Config", attrib = { name = entry.var, value = tostring(entry.value) } })
