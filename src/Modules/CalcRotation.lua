@@ -5,7 +5,7 @@
 -- this module only decides the parameters, places the uses in time and adds up the results.
 -- A use has a list of damage events, which can go on after the use itself:
 --   { kind = "hit", time, count, result }              count hits that land at one moment
---   { kind = "bleed", start, finish, count, result }   damage over time from count applications
+--   { kind = "bleed", "poison" or "ignite", start, finish, count, result }   damage over time from count applications
 --
 
 ---@class Calcs
@@ -24,6 +24,12 @@ local m_huge = math.huge
 
 local EPSILON = 1e-9
 local MAX_LOOPS = 200
+-- Ailments that deal damage, with the Config option for their number on the enemy
+local AILMENTS = {
+	{ kind = "bleed", name = "Bleed", option = "multiplierBleedsOnEnemy" },
+	{ kind = "poison", name = "Poison", option = "multiplierPoisonOnEnemy" },
+	{ kind = "ignite", name = "Ignite", option = "multiplierIgniteOnEnemy" },
+}
 
 ---@class RotationUse
 ---@field group number index of the socket group
@@ -181,11 +187,52 @@ local function getHitsPerUse(output, env)
 	return hits
 end
 
+-- The ailments that one use inflicts, by kind:
+--   count, duration, limit   applications per use, seconds, how many can deal damage at once
+--   strongestOnly            of several skills only the strongest one deals damage
+--   fixedDPS, singleDPS      DPS of all or of one application, where PoB ignores the number on the enemy
+local function getAilments(output, hitsPerUse)
+	local ailments = { }
+	for _, info in ipairs(AILMENTS) do
+		local name = info.name
+		local chance, passes = 0, 0
+		for _, pass in ipairs({ output, output.MainHand or { }, output.OffHand or { } }) do
+			if pass[name .. "ChanceOnHit"] then
+				-- PoB's own PoisonChance and IgniteChance rise with the number on the enemy
+				local critChance = (pass.CritChance or 0) / 100
+				chance = chance + pass[name .. "ChanceOnHit"] * (1 - critChance) + pass[name .. "ChanceOnCrit"] * critChance
+				passes = passes + 1
+			end
+		end
+		if info.kind == "bleed" then
+			chance, passes = output.BleedChance or 0, 1
+		end
+		if chance > 0 and output[name .. "DPS"] and output[name .. "Duration"] then
+			local ailment = {
+				count = (output.HitChance or 100) / 100 * chance / passes / 100 * (output.DpsMultiplier or 1) * hitsPerUse,
+				duration = output[name .. "Duration"],
+				limit = output[name .. "StacksMax"] or 1,
+				strongestOnly = info.kind == "bleed",
+				dps = { },
+			}
+			if info.kind == "poison" and output.GasCloudPoison then
+				-- One poison while the enemy is inside the cloud
+				ailment.count, ailment.duration = 1, output.Duration or ailment.duration
+				ailment.strongestOnly, ailment.fixedDPS = true, output.PoisonDPS
+			elseif info.kind == "poison" and output.NecroticPoison then
+				ailment.singleDPS = output.PoisonUnmitigatedDamage * (output.PoisonEffMult or 1) / ailment.duration
+			end
+			ailments[info.kind] = ailment.count > 0 and ailment.duration > 0 and ailment or nil
+		end
+	end
+	return ailments
+end
+
 -- PoB's own DPS for damage of a skill that the rotation does not count
-local function getUncountedDamage(output, env)
+local function getUncountedDamage(output, env, ailments)
 	return {
-		Poison = output.PoisonDPS or 0,
-		Ignite = output.IgniteDPS or 0,
+		Poison = not ailments.poison and output.PoisonDPS or 0,
+		Ignite = not ailments.ignite and output.IgniteDPS or 0,
 		["Damage over time"] = m_max(output.TotalDot or 0, output.TotalDotInstance or 0),
 		Decay = output.DecayDPS or 0,
 		Impale = output.ImpaleDPS or 0,
@@ -356,10 +403,14 @@ local function runTimeline(build, rotation, calculate, isDone)
 					local result = calculate(use.step, use.weaponSet, use.step.parts and use.step.parts[event.part], use.active, use.bleeding)
 					event.result, event.count = result, use.hits
 					use.parts[event.part] = result
-					if result.bleedCount > 0 then
-						local bleed = { kind = "bleed", use = use, result = result, start = event.time, finish = event.time + result.bleedDuration, count = result.bleedCount * event.count }
-						t_insert(use.events, bleed)
-						bleedEnd = m_max(bleedEnd, bleed.finish)
+					for _, info in ipairs(AILMENTS) do
+						local ailment = result.ailments[info.kind]
+						if ailment then
+							t_insert(use.events, { kind = info.kind, use = use, result = result, start = event.time, finish = event.time + ailment.duration, count = ailment.count * event.count })
+							if info.kind == "bleed" then
+								bleedEnd = m_max(bleedEnd, event.time + ailment.duration)
+							end
+						end
 					end
 				end
 			end
@@ -526,7 +577,8 @@ local function getCoveredTime(intervals)
 	return covered
 end
 
--- Adds up the damage over time of one kind between two moments and gives it to the uses it came from
+-- Adds up the damage over time of one kind between two moments and gives it to the uses it came from.
+-- Up to their limit the ailments of several skills count together, the strongest first
 local function addDamageOverTime(total, kind, repeats, calculateDPS)
 	local from, to = total.from, total.to
 	local groups, byResult = { }, { }
@@ -535,14 +587,14 @@ local function addDamageOverTime(total, kind, repeats, calculateDPS)
 			if event.kind == kind and (repeats or event.start <= to + EPSILON) then
 				local group = byResult[event.result]
 				if not group then
-					group = { result = event.result, intervals = { }, stackTime = 0 }
+					group = { kind = kind, result = event.result, ailment = event.result.ailments[kind], intervals = { }, stackTime = 0 }
 					byResult[event.result] = group
 					t_insert(groups, group)
 				end
 				group.stackTime = group.stackTime + event.count * (event.finish - event.start)
 				local copies = repeats and m_ceil((event.finish - from) / total.time) or 0
 				for i = 0, copies do
-					local interval = { use = use, start = event.start - i * total.time, finish = event.finish - i * total.time }
+					local interval = { use = use, count = event.count, start = event.start - i * total.time, finish = event.finish - i * total.time }
 					if repeats then
 						interval.start, interval.finish = m_max(interval.start, from), m_min(interval.finish, to)
 					end
@@ -557,31 +609,46 @@ local function addDamageOverTime(total, kind, repeats, calculateDPS)
 	local moments = { from, to }
 	for _, group in ipairs(groups) do
 		group.count = group.stackTime / getCoveredTime(group.intervals)
-		group.dps = calculateDPS(group.result, group.count)
+		group.dps = calculateDPS(kind, group.result, group.count)
+		group.strength = group.ailment.strongestOnly and group.dps or group.dps / m_min(group.count, group.ailment.limit)
 		for _, interval in ipairs(group.intervals) do
 			t_insert(moments, m_min(m_max(interval.start, from), to))
 			t_insert(moments, m_min(m_max(interval.finish, from), to))
 		end
 	end
 	t_sort(moments)
-	t_sort(groups, function(a, b) return a.dps > b.dps end)
-	-- Only the strongest skill's damage over time counts at any moment
+	t_sort(groups, function(a, b) return a.strength > b.strength end)
 	for i = 1, #moments - 1 do
 		local start, finish = moments[i], moments[i + 1]
 		if finish > start then
 			local middle = (start + finish) / 2
+			local isStrongest, others, dpsLeft = true, 0, data.misc.DotDpsCap
 			for _, group in ipairs(groups) do
-				local source
+				local active, count = { }, 0
 				for _, interval in ipairs(group.intervals) do
 					if interval.start <= middle and interval.finish >= middle then
-						source = interval.use
+						t_insert(active, interval)
+						count = count + interval.count
 					end
 				end
-				if source then
-					local damage = group.dps * (finish - start)
-					source[kind] = source[kind] + damage
+				local dps = 0
+				if active[1] and group.ailment.strongestOnly then
+					dps = isStrongest and group.dps or 0
+					isStrongest = false
+					active, count = { active[#active] }, active[#active].count
+				elseif active[1] then
+					local counted = m_max(m_min(count, group.ailment.limit - others), 0)
+					dps = m_min(counted * group.strength, dpsLeft)
+					dpsLeft = dpsLeft - dps
+					-- Without a limit they do not take the place of others
+					if group.ailment.limit < m_huge then
+						others = others + counted
+					end
+				end
+				for _, interval in ipairs(dps > 0 and active or { }) do
+					local damage = dps * (finish - start) * interval.count / count
+					interval.use[kind] = interval.use[kind] + damage
 					total[kind] = total[kind] + damage
-					break
 				end
 			end
 		end
@@ -591,12 +658,12 @@ end
 
 -- Adds up the uses that finish between two moments. If the pattern repeats, what goes on after the end
 -- counts too, because the same happens in every repeat; otherwise only what lands before the end counts
-local function addUp(uses, from, to, repeats, calculateBleed)
-	local total = { from = from, to = to, time = to - from, uses = { }, hit = 0, bleed = 0 }
+local function addUp(uses, from, to, repeats, calculateAilment)
+	local total = { from = from, to = to, time = to - from, uses = { }, hit = 0, bleed = 0, poison = 0, ignite = 0, ailments = { } }
 	for _, original in ipairs(uses) do
 		if original.finish > from + EPSILON and original.finish <= to + EPSILON or repeats and original.start >= from - EPSILON and original.finish <= to + EPSILON then
 			local use = copyTable(original, true)
-			use.hit, use.bleed = 0, 0
+			use.hit, use.bleed, use.poison, use.ignite = 0, 0, 0, 0
 			for _, event in ipairs(use.events) do
 				if event.kind == "hit" and (repeats or event.time <= to + EPSILON) then
 					use.hit = use.hit + event.result.hit * event.count
@@ -606,10 +673,19 @@ local function addUp(uses, from, to, repeats, calculateBleed)
 			t_insert(total.uses, use)
 		end
 	end
-	total.ailments = addDamageOverTime(total, "bleed", repeats, calculateBleed)
 	total.hitDPS = total.hit / total.time
-	total.bleedDPS = total.bleed / total.time
-	total.dps = total.hitDPS + total.bleedDPS
+	total.dps = total.hitDPS
+	for _, info in ipairs(AILMENTS) do
+		for _, group in ipairs(addDamageOverTime(total, info.kind, repeats, calculateAilment)) do
+			t_insert(total.ailments, group)
+		end
+		total[info.kind .. "DPS"] = total[info.kind] / total.time
+		total.dps = total.dps + total[info.kind .. "DPS"]
+	end
+	for _, use in ipairs(total.uses) do
+		use.damage = use.hit + use.bleed + use.poison + use.ignite
+	end
+	total.damage = total.hit + total.bleed + total.poison + total.ignite
 	return total
 end
 
@@ -684,7 +760,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 			local output, env = calculateUse(use)
 			local hitsPerUse = getHitsPerUse(output, env)
 			local speed = output.HitSpeed or output.Speed
-			local bleedChance = output.BleedDPS and output.BleedDuration and (output.HitChance or 100) / 100 * (output.BleedChance or 0) / 100 or 0
+			local ailments = getAilments(output, hitsPerUse)
 			cache[key] = {
 				name = env.player.mainSkill.activeEffect.grantedEffect.name,
 				use = use,
@@ -692,23 +768,31 @@ function calcs.calcRotation(build, rotation, onCalculation)
 				cooldown = output.Cooldown,
 				lifeCost = output.LifeCost or 0,
 				hit = speed and speed > 0 and output.TotalDPS / speed * hitsPerUse or 0,
-				bleedCount = bleedChance * (output.DpsMultiplier or 1) * hitsPerUse,
-				bleedDuration = output.BleedDuration or 0,
-				bleedDPS = { },
-				uncounted = getUncountedDamage(output, env),
+				ailments = ailments,
+				uncounted = getUncountedDamage(output, env, ailments),
 			}
 		end
 		return cache[key]
 	end
-	local function calculateBleed(useResult, count)
+	local function calculateAilment(kind, useResult, count)
+		local ailment = useResult.ailments[kind]
+		if ailment.fixedDPS then
+			return ailment.fixedDPS
+		elseif ailment.singleDPS then
+			return ailment.singleDPS * count
+		end
 		local key = s_format("%.6f", count)
-		if not useResult.bleedDPS[key] then
+		if not ailment.dps[key] then
 			local use = copyTable(useResult.use, true)
 			use.config = copyTable(use.config, true)
-			use.config.multiplierBleedsOnEnemy = count
-			useResult.bleedDPS[key] = calculateUse(use).BleedDPS or 0
+			for _, info in ipairs(AILMENTS) do
+				if info.kind == kind then
+					use.config[info.option] = count
+					ailment.dps[key] = calculateUse(use)[info.name .. "DPS"] or 0
+				end
+			end
 		end
-		return useResult.bleedDPS[key]
+		return ailment.dps[key]
 	end
 
 	local seen = { }
@@ -727,7 +811,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		return result
 	end
 	result.repeats = pattern ~= nil
-	result.sustained = addUp(timeline.uses, pattern and pattern.from or timeline.loopStart, timeline.finish, result.repeats, calculateBleed)
+	result.sustained = addUp(timeline.uses, pattern and pattern.from or timeline.loopStart, timeline.finish, result.repeats, calculateAilment)
 	result.sustained.effects = timeline.effects
 	result.sustained.loops = pattern and pattern.loops or timeline.loops
 	result.dps = result.sustained.dps
@@ -736,7 +820,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		local fight = runTimeline(build, rotation, calculate, function(timeline)
 			return timeline.time >= rotation.fightLength
 		end)
-		result.fight = addUp(fight.uses, 0, rotation.fightLength, false, calculateBleed)
+		result.fight = addUp(fight.uses, 0, rotation.fightLength, false, calculateAilment)
 		result.fight.effects = fight.effects
 	end
 

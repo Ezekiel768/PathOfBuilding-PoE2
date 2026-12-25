@@ -934,7 +934,7 @@ function RotationTabClass:RefreshStepStats()
 		local step = use.step.source
 		local stats = self.stepStats[step] or { uses = 0, damage = 0 }
 		stats.uses = stats.uses + 1
-		stats.damage = stats.damage + use.hit + use.bleed
+		stats.damage = stats.damage + use.damage
 		self.stepStats[step] = stats
 	end
 end
@@ -958,8 +958,7 @@ function RotationTabClass:GetStepRowValue(column, step)
 	elseif column == 3 then
 		return "^7" .. (stats and stats.uses or 0)
 	end
-	local damage = total.hit + total.bleed
-	return "^7" .. s_format("%.0f%%", stats and damage > 0 and stats.damage / damage * 100 or 0)
+	return "^7" .. s_format("%.0f%%", stats and total.damage > 0 and stats.damage / total.damage * 100 or 0)
 end
 
 function RotationTabClass:GetResultText()
@@ -972,7 +971,14 @@ function RotationTabClass:GetResultText()
 		return colorCodes.NEGATIVE .. result.errors[1].message
 	end
 	local total = result.sustained
-	local text = s_format("^7DPS: %s  ^8(hits %s, bleeding %s)   ^7Loop: %.2f s", formatNumSep(s_format("%d", total.dps)), formatNumSep(s_format("%d", total.hitDPS)), formatNumSep(s_format("%d", total.bleedDPS)), total.time / total.loops)
+	local parts = s_format("hits %s, bleeding %s", formatNumSep(s_format("%d", total.hitDPS)), formatNumSep(s_format("%d", total.bleedDPS)))
+	if total.poisonDPS > 0 then
+		parts = parts .. ", poison " .. formatNumSep(s_format("%d", total.poisonDPS))
+	end
+	if total.igniteDPS > 0 then
+		parts = parts .. ", ignite " .. formatNumSep(s_format("%d", total.igniteDPS))
+	end
+	local text = s_format("^7DPS: %s  ^8(%s)   ^7Loop: %.2f s", formatNumSep(s_format("%d", total.dps)), parts, total.time / total.loops)
 	if total.loops > 1 then
 		text = text .. (result.repeats and s_format("  ^8(repeats every %d loops)", total.loops) or s_format("  ^8(average of %d loops)", total.loops))
 	end
@@ -1020,11 +1026,17 @@ function RotationTabClass:AddUseTooltip(tooltip, use, total)
 	if use.waited > 0 then
 		tooltip:AddLine(14, s_format("^8Waited %.2f s", use.waited))
 	end
-	if use.hit > 0 or use.bleed > 0 then
+	if use.damage > 0 then
 		tooltip:AddSeparator(10)
 		tooltip:AddLine(14, "^7Hit: " .. formatNumSep(s_format("%d", use.hit)) .. (use.hits > 1 and s_format("  ^8(%g hits)", use.hits) or ""))
 		tooltip:AddLine(14, "^7Bleeding: " .. formatNumSep(s_format("%d", use.bleed)))
-		tooltip:AddLine(14, s_format("^7Share: %.1f%%", (use.hit + use.bleed) / (total.hit + total.bleed) * 100))
+		if use.poison > 0 then
+			tooltip:AddLine(14, "^7Poison: " .. formatNumSep(s_format("%d", use.poison)))
+		end
+		if use.ignite > 0 then
+			tooltip:AddLine(14, "^7Ignite: " .. formatNumSep(s_format("%d", use.ignite)))
+		end
+		tooltip:AddLine(14, s_format("^7Share: %.1f%%", use.damage / total.damage * 100))
 	end
 	for _, counter in ipairs(use.step.source and self.rotation.counters or { }) do
 		if use.counters[counter.name] then
@@ -1069,6 +1081,12 @@ function RotationTabClass:AddDisplayStats(statBoxList)
 				t_insert(statBoxList, { height = 16, name, build:FormatStat({ fmt = ".1f" }, total.dps) })
 				t_insert(statBoxList, { height = 14, "^8Hits:", build:FormatStat({ fmt = ".1f" }, total.hitDPS) })
 				t_insert(statBoxList, { height = 14, "^8Bleeding:", build:FormatStat({ fmt = ".1f" }, total.bleedDPS) })
+				if total.poisonDPS > 0 then
+					t_insert(statBoxList, { height = 14, "^8Poison:", build:FormatStat({ fmt = ".1f" }, total.poisonDPS) })
+				end
+				if total.igniteDPS > 0 then
+					t_insert(statBoxList, { height = 14, "^8Ignite:", build:FormatStat({ fmt = ".1f" }, total.igniteDPS) })
+				end
 				t_insert(statBoxList, { height = 14, "^8Loop Time:", build:FormatStat({ fmt = ".2f" }, total.time / total.loops) .. " s" })
 				if result.fight then
 					t_insert(statBoxList, { height = 14, s_format("^8%g s Fight:", rotation.fightLength), build:FormatStat({ fmt = ".1f" }, result.fight.dps) })
