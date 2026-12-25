@@ -309,6 +309,7 @@ function SkillsTabClass:LoadSkill(node, skillSetId)
 	socketGroup.groupCount = tonumber(node.attrib.groupCount)
 	socketGroup.label = node.attrib.label
 	socketGroup.source = node.attrib.source
+	socketGroup.rotationId = tonumber(node.attrib.rotationId)
 	-- Ordinary groups no longer expose a slot selector, but retain legacy slot data
 	-- until CalcSetup migrates old same-slot supports into generated source groups.
 	socketGroup.slot = node.attrib.slot
@@ -504,6 +505,7 @@ function SkillsTabClass:Save(xml)
 				label = socketGroup.label,
 				slot = socketGroup.slot,
 				source = socketGroup.source,
+				rotationId = socketGroup.rotationId and tostring(socketGroup.rotationId),
 				set1 = tostring(socketGroup.set1 ~= false),
 				set2 = tostring(socketGroup.set2 ~= false),
 				set3 = tostring(socketGroup.set3 ~= false),

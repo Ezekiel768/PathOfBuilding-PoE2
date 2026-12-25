@@ -1064,6 +1064,7 @@ local function snapshotSocketGroupReimportState(socketGroup, isMainGroup)
 	return {
 		enabled = socketGroup.enabled,
 		includeInFullDPS = socketGroup.includeInFullDPS,
+		rotationId = socketGroup.rotationId,
 		groupCount = socketGroup.groupCount,
 		set1 = socketGroup.set1,
 		set2 = socketGroup.set2,
@@ -1102,6 +1103,7 @@ end
 local function applySocketGroupReimportState(socketGroup, state)
 	socketGroup.enabled = state.enabled
 	socketGroup.includeInFullDPS = state.includeInFullDPS
+	socketGroup.rotationId = state.rotationId
 	socketGroup.groupCount = state.groupCount
 	socketGroup.set1 = state.set1
 	socketGroup.set2 = state.set2

@@ -326,23 +326,27 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 		self.viewMode = "CONFIG"
 	end)
 	self.controls.modeConfig.locked = function() return self.viewMode == "CONFIG" end
-	self.controls.modeTree = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.anchorSideBar, "TOPLEFT" }, { 0, 26, 72, 20 }, "Tree", function()
+	self.controls.modeTree = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.anchorSideBar, "TOPLEFT" }, { 0, 26, 52, 20 }, "Tree", function()
 		self.viewMode = "TREE"
 	end)
 	self.controls.modeTree.locked = function() return self.viewMode == "TREE" end
-	self.controls.modeSkills = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeTree, "RIGHT" }, { 4, 0, 72, 20 }, "Skills", function()
+	self.controls.modeSkills = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeTree, "RIGHT" }, { 4, 0, 56, 20 }, "Skills", function()
 		self.viewMode = "SKILLS"
 	end)
 	self.controls.modeSkills.locked = function() return self.viewMode == "SKILLS" end
-	self.controls.modeItems = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeSkills, "RIGHT" }, { 4, 0, 72, 20 }, "Items", function()
+	self.controls.modeRotation = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeSkills, "RIGHT" }, { 4, 0, 108, 20 }, "Skill Rotation", function()
+		self.viewMode = "ROTATION"
+	end)
+	self.controls.modeRotation.locked = function() return self.viewMode == "ROTATION" end
+	self.controls.modeItems = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeRotation, "RIGHT" }, { 4, 0, 72, 20 }, "Items", function()
 		self.viewMode = "ITEMS"
 	end)
 	self.controls.modeItems.locked = function() return self.viewMode == "ITEMS" end
-	self.controls.modeCalcs = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeItems, "RIGHT" }, { 4, 0, 72, 20 }, "Calcs", function()
+	self.controls.modeCalcs = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.anchorSideBar, "TOPLEFT" }, { 0, 52, 72, 20 }, "Calcs", function()
 		self.viewMode = "CALCS"
 	end)
 	self.controls.modeCalcs.locked = function() return self.viewMode == "CALCS" end
-	self.controls.modeParty = new("ButtonControl"):ButtonControl({ "TOPLEFT", self.anchorSideBar, "TOPLEFT" }, { 0, 52, 72, 20 }, "Party", function()
+	self.controls.modeParty = new("ButtonControl"):ButtonControl({ "LEFT", self.controls.modeCalcs, "RIGHT" }, { 4, 0, 72, 20 }, "Party", function()
 		self.viewMode = "PARTY"
 	end)
 	self.controls.modeParty.locked = function() return self.viewMode == "PARTY" end
@@ -519,6 +523,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 	self.treeTab = new("TreeTab"):TreeTab(self)
 	self.skillsTab = new("SkillsTab"):SkillsTab(self)
 	self.calcsTab = new("CalcsTab"):CalcsTab(self)
+	self.rotationTab = new("RotationTab"):RotationTab(self)
 	self.controls.breakdown = new("CalcBreakdownControl"):CalcBreakdownControl(self.calcsTab)
 	self.controls.breakdown.pinnedColour = hexToRGB(colorCodes.CUSTOM) or error("failed to set breakdown pin colour")
 	self.controls.breakdown.envName = "mainEnv"
@@ -540,6 +545,7 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 		["TreeView"] = self.treeTab.viewer,
 		["Items"] = self.itemsTab,
 		["Skills"] = self.skillsTab,
+		["Rotations"] = self.rotationTab,
 		["Calcs"] = self.calcsTab,
 		["Import"] = self.importTab,
 	}
@@ -1285,6 +1291,7 @@ function buildMode:ResetModFlags()
 	self.treeTab.searchFlag = false
 	self.spec.modFlag = false
 	self.skillsTab.modFlag = false
+	self.rotationTab.modFlag = false
 	self.itemsTab.modFlag = false
 	self.calcsTab.modFlag = false
 end
@@ -1406,6 +1413,7 @@ function buildMode:OnFrame(inputEvents)
 		self:RefreshStatList()
 		self.configTab.calcFunc, self.configTab.calcBase = self.calcsTab:GetMiscCalculator()
 	end
+	self.rotationTab:UpdateResults()
 	if main.showThousandsSeparators ~= self.lastShowThousandsSeparators then
 		self:RefreshStatList()
 	end
@@ -1442,6 +1450,8 @@ function buildMode:OnFrame(inputEvents)
 		self.treeTab:Draw(tabViewPort, inputEvents)
 	elseif self.viewMode == "SKILLS" then
 		self.skillsTab:Draw(tabViewPort, inputEvents)
+	elseif self.viewMode == "ROTATION" then
+		self.rotationTab:Draw(tabViewPort, inputEvents)
 	elseif self.viewMode == "ITEMS" then
 		self.itemsTab:Draw(tabViewPort, inputEvents)
 	elseif self.viewMode == "CALCS" then
@@ -1457,7 +1467,7 @@ function buildMode:OnFrame(inputEvents)
 		end
 	end
 
-	self.unsaved = self.modFlag or self.notesTab.modFlag or self.partyTab.modFlag or self.configTab.modFlag or self.treeTab.modFlag or self.treeTab.searchFlag or self.spec.modFlag or self.skillsTab.modFlag or self.itemsTab.modFlag or self.calcsTab.modFlag
+	self.unsaved = self.modFlag or self.notesTab.modFlag or self.partyTab.modFlag or self.configTab.modFlag or self.treeTab.modFlag or self.treeTab.searchFlag or self.spec.modFlag or self.skillsTab.modFlag or self.rotationTab.modFlag or self.itemsTab.modFlag or self.calcsTab.modFlag
 
 	SetDrawLayer(5)
 
@@ -2382,6 +2392,10 @@ end
 function buildMode:AddDisplayStatList(statList, actor, actorName)
 	local statBoxList = self.controls.statBox.list
 	for index, statData in ipairs(statList) do
+		if statData.stat == "SkillDPS" and actorName == "player" then
+			-- Between Full DPS and the skills it is made of
+			self.rotationTab:AddDisplayStats(statBoxList)
+		end
 		if not statData.flag or actor.mainSkill.activeEffect.statSet.skillFlags[statData.flag] then
 			local labelColor = "^7"
 			if statData.color then
@@ -2767,9 +2781,11 @@ function buildMode:SaveDB(fileName)
 
 	-- Call on all savers to save their data in their respective sections
 	for elem, saver in pairsSortByKey(self.savers) do
-		local node = { elem = elem }
-		saver:Save(node)
-		t_insert(dbXML, node)
+		if not saver.HasContent or saver:HasContent() then
+			local node = { elem = elem }
+			saver:Save(node)
+			t_insert(dbXML, node)
+		end
 	end
 
 	-- Compose the XML

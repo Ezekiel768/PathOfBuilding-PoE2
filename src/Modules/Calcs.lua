@@ -19,6 +19,7 @@ require("Modules.CalcActiveSkill")
 require("Modules.CalcDefence")
 require("Modules.CalcOffence")
 require("Modules.CalcTriggers")
+require("Modules.CalcRotation")
 
 -- Get the average value of a table -- note this is unused
 function math.average(t)
