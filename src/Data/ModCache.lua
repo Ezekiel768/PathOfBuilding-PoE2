@@ -11601,7 +11601,7 @@ c["Skills used while Readied have 50% increased Critical Damage Bonus"]={{[1]={[
 c["Skills which Empower an Attack have 15% chance to not count that Attack"]={nil,"Skills which Empower an Attack have 15% chance to not count that Attack "}
 c["Skills which Empower an Attack have 20% chance to not count that Attack"]={nil,"Skills which Empower an Attack have 20% chance to not count that Attack "}
 c["Skills which Empower an Attack have 20% chance to not count that Attack 50 to 100 added Physical Thorns damage per Runic Plate"]={nil,"Skills which Empower an Attack have 20% chance to not count that Attack 50 to 100 added Physical Thorns damage per Runic Plate "}
-c["Skills which Throw Traps have +1 Cooldown use"]={nil,"Skills which Throw Traps have +1 Cooldown use "}
+c["Skills which Throw Traps have +1 Cooldown use"]={{[1]={flags=0,keywordFlags=4096,name="AdditionalCooldownUses",type="BASE",value=1}},nil}
 c["Skills which can be boosted by Elemental Ground Surfaces can also be Boosted by Blood Ground"]={nil,"Skills which can be boosted by Elemental Ground Surfaces can also be Boosted by Blood Ground "}
 c["Skills which create Bells have +2 to Limit"]={nil,"Skills which create Bells have +2 to Limit "}
 c["Skills which create Bells have +2 to Limit Bells you create are Immune to Elemental Ailments"]={nil,"Skills which create Bells have +2 to Limit Bells you create are Immune to Elemental Ailments "}
