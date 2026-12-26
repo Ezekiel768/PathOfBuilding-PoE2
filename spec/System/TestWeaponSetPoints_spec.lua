@@ -41,4 +41,24 @@ describe("WeaponSetPoints", function()
 	it("says nothing when both sets have the same number allocated", function()
 		assert.is_nil(warningFor(2, 2))
 	end)
+
+	it("does not count free Weapon Masteries as spent weapon set points", function()
+		local spec = build.spec
+		spec:SelectClass(spec.tree.classNameMap.Duelist)
+		for ascendClassId, ascendClass in pairs(spec.curClass.classes) do
+			if ascendClass.name == "Master at Arms" then
+				spec:SelectAscendClass(ascendClassId)
+			end
+		end
+		local masteries = { 13437, 46444, 32805 } -- Conviction, Determination, Ruin
+		for set, nodeId in ipairs(masteries) do
+			spec.allocMode = set
+			spec:AllocNode(spec.nodes[nodeId])
+			assert.are.equals(set, spec.allocNodes[nodeId].allocMode)
+		end
+		spec.allocNodes.fake = { type = "Normal", allocMode = 1 }
+
+		local used, _, _, _, set1, set2, set3 = spec:CountAllocNodes()
+		assert.are.same({ 1, 1, 0, 0 }, { used, set1, set2, set3 })
+	end)
 end)

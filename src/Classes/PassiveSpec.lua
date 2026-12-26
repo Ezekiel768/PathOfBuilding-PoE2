@@ -1236,14 +1236,14 @@ function PassiveSpecClass:CountAllocNodes()
 			if node.type == "Socket" then
 				sockets = sockets + 1
 			end
-		end
 
-		if node.allocMode == 1 then
-			weaponSet1Used = weaponSet1Used + 1
-		elseif node.allocMode == 2 then
-			weaponSet2Used = weaponSet2Used + 1
-		elseif node.allocMode == 3 then
-			weaponSet3Used = weaponSet3Used + 1
+			if node.allocMode == 1 then
+				weaponSet1Used = weaponSet1Used + 1
+			elseif node.allocMode == 2 then
+				weaponSet2Used = weaponSet2Used + 1
+			elseif node.allocMode == 3 then
+				weaponSet3Used = weaponSet3Used + 1
+			end
 		end
 	end
 	return used, ascUsed, secondaryAscUsed, sockets, weaponSet1Used, weaponSet2Used, weaponSet3Used
