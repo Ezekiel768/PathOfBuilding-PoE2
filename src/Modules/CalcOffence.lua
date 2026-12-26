@@ -5881,6 +5881,7 @@ function calcs.offence(env, actor, activeSkill)
 			end
 
 			local hitMin, hitMax, critMin, critMax = calcMinMaxUnmitigatedAilmentSourceDamage(ailment, defaultDamageTypes)
+			output[ailment .. "SourceRange"] = { hitMin = hitMin, hitMax = hitMax, critMin = critMin, critMax = critMax }
 			local hitAvg = hitMin + ((hitMax - hitMin) * ailmentRollAverage / 100)
 			local critAvg = critMin + ((critMax - critMin) * ailmentRollAverage / 100)
 			if globalBreakdown then

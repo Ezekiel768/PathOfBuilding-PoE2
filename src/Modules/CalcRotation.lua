@@ -48,6 +48,7 @@ local AILMENTS = {
 ---@field modifiers string?
 ---@field groups number[]? socket groups that are only enabled while the effect is active
 ---@field extraHits number? hits added to each use, entered by the player
+---@field extraHitDamage number? damage of the extra hits, as a percentage of the skill's own hit (default: 100)
 ---@field onEnemy boolean? counts for hits that land while it is active (default: for uses that start while it is active)
 
 ---@class RotationCounter
@@ -191,17 +192,25 @@ end
 --   count, duration, limit   applications per use, seconds, how many can deal damage at once
 --   strongestOnly            of several skills only the strongest one deals damage
 --   fixedDPS, singleDPS      DPS of all or of one application, where PoB ignores the number on the enemy
+--   chance                   chance for one hit to inflict it
+--   critShare, range         share of the applications that come from crits, and the damage they roll
 local function getAilments(output, hitsPerUse)
 	local ailments = { }
 	for _, info in ipairs(AILMENTS) do
 		local name = info.name
 		local chance, passes = 0, 0
+		local critShare, range, highestDPS = 0, nil, 0
 		for _, pass in ipairs({ output, output.MainHand or { }, output.OffHand or { } }) do
 			if pass[name .. "ChanceOnHit"] then
 				-- PoB's own PoisonChance and IgniteChance rise with the number on the enemy
 				local critChance = (pass.CritChance or 0) / 100
-				chance = chance + pass[name .. "ChanceOnHit"] * (1 - critChance) + pass[name .. "ChanceOnCrit"] * critChance
+				local passChance = pass[name .. "ChanceOnHit"] * (1 - critChance) + pass[name .. "ChanceOnCrit"] * critChance
+				chance = chance + passChance
 				passes = passes + 1
+				if passChance > 0 and pass[name .. "SourceRange"] and (pass[name .. "DPS"] or 0) > highestDPS then
+					critShare = pass[name .. "ChanceOnCrit"] * critChance / passChance
+					range, highestDPS = pass[name .. "SourceRange"], pass[name .. "DPS"]
+				end
 			end
 		end
 		if info.kind == "bleed" then
@@ -213,6 +222,9 @@ local function getAilments(output, hitsPerUse)
 				duration = output[name .. "Duration"],
 				limit = output[name .. "StacksMax"] or 1,
 				strongestOnly = info.kind == "bleed",
+				chance = m_min((output.HitChance or 100) / 100 * chance / passes / 100, 1),
+				critShare = critShare,
+				range = range,
 				dps = { },
 			}
 			if info.kind == "poison" and output.GasCloudPoison then
@@ -226,6 +238,70 @@ local function getAilments(output, hitsPerUse)
 		end
 	end
 	return ailments
+end
+
+-- Average of the strongest ailment that a number of hits leave behind, relative to the damage range of the skill.
+-- Every hit has its own chance, damage roll and crit
+---@param ailment table
+---@param hitGroups table[] count and damage of the hits
+---@return number
+local function getStrongestApplication(ailment, hitGroups)
+	local range, critShare = ailment.range, ailment.critShare
+	local function getChanceBelow(damage, low, high)
+		return damage >= high and 1 or damage <= low and 0 or (damage - low) / (high - low)
+	end
+	local highest = m_max(range.hitMax, range.critMax)
+	local steps, sum = 2000, 0
+	for i = 1, steps do
+		local damage = (i - 0.5) / steps * highest
+		local allBelow = 1
+		for _, group in ipairs(hitGroups) do
+			if group.damage > 0 then
+				local ownDamage = damage / group.damage
+				local below = (1 - critShare) * getChanceBelow(ownDamage, range.hitMin, range.hitMax) + critShare * getChanceBelow(ownDamage, range.critMin, range.critMax)
+				allBelow = allBelow * (1 - ailment.chance * (1 - below)) ^ group.count
+			end
+		end
+		sum = sum + 1 - allBelow
+	end
+	return sum / steps
+end
+
+-- PoB calculates ailments for equal hits. With extra hits that deal another percentage of the damage, this gives
+-- the number of ailments to calculate and the factor for their DPS. The chance to inflict stays the same
+---@param useResult table
+---@param ailment table
+---@param count number
+---@return number count
+---@return number factor
+local function getUnequalHits(useResult, ailment, count)
+	local mixed, equal = { }, { }
+	for _, group in ipairs(useResult.hitGroups) do
+		local groupCount = count * group.count / useResult.hits
+		t_insert(mixed, { count = groupCount, damage = group.damage })
+		t_insert(equal, { count = groupCount / ailment.chance, damage = 1 })
+	end
+	if ailment.limit <= 1 then
+		if not ailment.range then
+			return count, 1
+		end
+		local strongest = getStrongestApplication(ailment, equal)
+		for index, group in ipairs(mixed) do
+			equal[index].damage = group.damage
+		end
+		return count, strongest > 0 and getStrongestApplication(ailment, equal) / strongest or 1
+	end
+	-- The strongest ones fill the limit first
+	t_sort(mixed, function(a, b) return a.damage > b.damage end)
+	local room, counted = ailment.limit, 0
+	for _, group in ipairs(mixed) do
+		local active = m_min(group.count, room)
+		room = room - active
+		counted = counted + active * group.damage
+	end
+	-- Below one PoB does not see the enemy as poisoned or ignited
+	local calculated = m_max(count * useResult.hitDamage / useResult.hits, m_min(count, 1))
+	return calculated, counted / m_min(calculated, ailment.limit)
 end
 
 -- PoB's own DPS for damage of a skill that the rotation does not count
@@ -369,7 +445,9 @@ local function runTimeline(build, rotation, calculate, isDone)
 
 	-- Effects on you count from the start of the use, effects on the enemy when the hit lands
 	local function setActiveEffects(target, moment, started)
-		target.active, target.effects, target.hits = { }, { }, 1
+		target.active, target.effects = { }, { }
+		-- hitDamage is the damage of all hits together, in hits of the skill itself
+		target.hits, target.hitDamage, target.hitGroups = 1, 1, { { count = 1, damage = 1 } }
 		for _, effect in ipairs(rotation.effects or { }) do
 			local isActive = (effectEnd[effect.name] or 0) > moment + EPSILON
 			if started and not effect.onEnemy then
@@ -378,7 +456,12 @@ local function runTimeline(build, rotation, calculate, isDone)
 			if isActive then
 				target.active[effect.name] = true
 				t_insert(target.effects, effect.name)
-				target.hits = target.hits + (effect.extraHits or 0)
+				if effect.extraHits then
+					local damage = (effect.extraHitDamage or 100) / 100
+					target.hits = target.hits + effect.extraHits
+					target.hitDamage = target.hitDamage + effect.extraHits * damage
+					t_insert(target.hitGroups, { count = effect.extraHits, damage = damage })
+				end
 			end
 		end
 	end
@@ -401,7 +484,9 @@ local function runTimeline(build, rotation, calculate, isDone)
 					local use = event.use
 					setActiveEffects(use, event.time, use.active)
 					local result = calculate(use.step, use.weaponSet, use.step.parts and use.step.parts[event.part], use.active, use.bleeding)
-					event.result, event.count = result, use.hits
+					event.result, event.count, event.hitDamage = result, use.hits, use.hitDamage
+					-- The same for every use with this result, because both depend on the active effects
+					result.hits, result.hitDamage, result.hitGroups = use.hits, use.hitDamage, use.hitGroups
 					use.parts[event.part] = result
 					for _, info in ipairs(AILMENTS) do
 						local ailment = result.ailments[info.kind]
@@ -666,7 +751,7 @@ local function addUp(uses, from, to, repeats, calculateAilment)
 			use.hit, use.bleed, use.poison, use.ignite = 0, 0, 0, 0
 			for _, event in ipairs(use.events) do
 				if event.kind == "hit" and (repeats or event.time <= to + EPSILON) then
-					use.hit = use.hit + event.result.hit * event.count
+					use.hit = use.hit + event.result.hit * event.hitDamage
 				end
 			end
 			total.hit = total.hit + use.hit
@@ -779,7 +864,11 @@ function calcs.calcRotation(build, rotation, onCalculation)
 		if ailment.fixedDPS then
 			return ailment.fixedDPS
 		elseif ailment.singleDPS then
-			return ailment.singleDPS * count
+			return ailment.singleDPS * count * useResult.hitDamage / useResult.hits
+		end
+		local factor = 1
+		if useResult.hitDamage ~= useResult.hits then
+			count, factor = getUnequalHits(useResult, ailment, count)
 		end
 		local key = s_format("%.6f", count)
 		if not ailment.dps[key] then
@@ -792,7 +881,7 @@ function calcs.calcRotation(build, rotation, onCalculation)
 				end
 			end
 		end
-		return ailment.dps[key]
+		return ailment.dps[key] * factor
 	end
 
 	local seen = { }
