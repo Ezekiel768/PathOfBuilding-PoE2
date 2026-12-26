@@ -384,10 +384,15 @@ function RotationTabClass:CreateEffectControls()
 		self:Changed()
 	end, "An effect on you counts for skills you use while it is active.\nAn effect on the enemy counts for hits that land while it is active.")
 	addLabel("effectExtraHitsLabel", 0, 72, "Extra Hits:")
-	self.controls.effectExtraHits = self:NewNumberEdit(anchor, { 120, 72, 80, 20 }, function(value)
+	self.controls.effectExtraHits = self:NewNumberEdit(anchor, { 120, 72, 58, 20 }, function(value)
 		self.selValue.extraHits = value and value > 0 and value or nil
 	end)
 	self.controls.effectExtraHits.tooltipText = "Hits that are added to each use while the effect is active,\nsuch as afterimages Path of Building does not calculate."
+	addLabel("effectExtraHitDamageLabel", 182, 72, "Damage %:")
+	self.controls.effectExtraHitDamage = self:NewNumberEdit(anchor, { 256, 72, 58, 20 }, function(value)
+		self.selValue.extraHitDamage = value
+	end)
+	self.controls.effectExtraHitDamage.tooltipText = "Damage of the extra hits, as a percentage of the skill's own hit.\nEchoes deal 50% less damage: enter 50. Empty means 100."
 	addLabel("effectModifiersLabel", 0, 100, "Modifiers:")
 	self.controls.effectModifiers = new("EditControl"):EditControl({ "TOPLEFT", anchor, "TOPLEFT" }, { 0, 122, 300, 130 }, "", nil, "^%C\t\n", nil, function(buf)
 		self.selValue.modifiers = buf:match("%S") and buf or nil
@@ -530,6 +535,7 @@ function RotationTabClass:RefreshDetails()
 		self.controls.effectKeepUp.state = value.keepUp
 		self.controls.effectOnEnemy.state = value.onEnemy
 		self.controls.effectExtraHits:SetText(value.extraHits or "")
+		self.controls.effectExtraHitDamage:SetText(value.extraHitDamage or "")
 		self.controls.effectModifiers:SetText(value.modifiers or "")
 		self:RefreshEffectConfig(value)
 		self:RefreshSkillRows("effectGroup", self.effectAnchor, value.groups, "groups", function() return 58 + (#self.selValue.config + 1) * 24 end)
@@ -823,7 +829,7 @@ function RotationTabClass:GetCalculationInput(rotation)
 		for _, entry in ipairs(effect.config) do
 			config[entry.var] = entry.value
 		end
-		input.effects[index] = { source = effect, name = effectNames[effect.id], duration = effect.duration, keepUp = effect.keepUp, onEnemy = effect.onEnemy, extraHits = effect.extraHits, modifiers = effect.modifiers, config = config, groups = groups }
+		input.effects[index] = { source = effect, name = effectNames[effect.id], duration = effect.duration, keepUp = effect.keepUp, onEnemy = effect.onEnemy, extraHits = effect.extraHits, extraHitDamage = effect.extraHitDamage, modifiers = effect.modifiers, config = config, groups = groups }
 	end
 	for index, counter in ipairs(rotation.counters) do
 		counterNames[counter.id] = getUniqueName(counterNames, counter.name)
@@ -1028,7 +1034,7 @@ function RotationTabClass:AddUseTooltip(tooltip, use, total)
 	end
 	if use.damage > 0 then
 		tooltip:AddSeparator(10)
-		tooltip:AddLine(14, "^7Hit: " .. formatNumSep(s_format("%d", use.hit)) .. (use.hits > 1 and s_format("  ^8(%g hits)", use.hits) or ""))
+		tooltip:AddLine(14, "^7Hit: " .. formatNumSep(s_format("%d", use.hit)) .. (use.hits > 1 and s_format(use.hitDamage ~= use.hits and "  ^8(%g hits, damage of %g)" or "  ^8(%g hits)", use.hits, use.hitDamage) or ""))
 		tooltip:AddLine(14, "^7Bleeding: " .. formatNumSep(s_format("%d", use.bleed)))
 		if use.poison > 0 then
 			tooltip:AddLine(14, "^7Poison: " .. formatNumSep(s_format("%d", use.poison)))
@@ -1144,7 +1150,7 @@ function RotationTabClass:Load(xml, fileName)
 				if child.elem == "Effect" then
 					local effect = {
 						id = tonumber(child.attrib.id), name = child.attrib.name or "", duration = tonumber(child.attrib.duration),
-						keepUp = child.attrib.keepUp == "true" or nil, onEnemy = child.attrib.onEnemy == "true" or nil, extraHits = tonumber(child.attrib.extraHits), config = { }, groups = { },
+						keepUp = child.attrib.keepUp == "true" or nil, onEnemy = child.attrib.onEnemy == "true" or nil, extraHits = tonumber(child.attrib.extraHits), extraHitDamage = tonumber(child.attrib.extraHitDamage), config = { }, groups = { },
 					}
 					local lines = { }
 					for _, entry in ipairs(child) do
@@ -1227,7 +1233,7 @@ function RotationTabClass:Save(xml)
 		} }
 		for _, effect in ipairs(rotation.effects) do
 			local child = { elem = "Effect", attrib = {
-				id = tostring(effect.id), name = effect.name, duration = toString(effect.duration), keepUp = toString(effect.keepUp), onEnemy = toString(effect.onEnemy), extraHits = toString(effect.extraHits),
+				id = tostring(effect.id), name = effect.name, duration = toString(effect.duration), keepUp = toString(effect.keepUp), onEnemy = toString(effect.onEnemy), extraHits = toString(effect.extraHits), extraHitDamage = toString(effect.extraHitDamage),
 			} }
 			for _, entry in ipairs(effect.config) do
 				t_insert(child, { elem = "Config", attrib = { name = entry.var, value = tostring(entry.value) } })
