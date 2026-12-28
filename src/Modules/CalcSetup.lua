@@ -1824,10 +1824,15 @@ function calcs.initEnv(build, mode, override, specEnv)
 
 					env.itemModDB.multipliers[item.type:gsub(" ", ""):gsub(".+Handed", "").."Item"] = (env.itemModDB.multipliers[item.type:gsub(" ", ""):gsub(".+Handed", "").."Item"] or 0) + 1
 					-- Affinities count each item once per tag
+					-- Kalandra's Touch counts with the tags of the ring it reflects
+					local tagItem = item
+					if item.name:match("Kalandra's Touch") then
+						tagItem = items[(slotName == "Ring 1" and "Ring 2") or (slotName == "Ring 2" and "Ring 1")] or item
+					end
 					local itemTags = { }
-					for _, modLines in ipairs({ item.implicitModLines, item.explicitModLines }) do
+					for _, modLines in ipairs({ tagItem.implicitModLines, tagItem.explicitModLines }) do
 						for _, modLine in ipairs(modLines) do
-							if item:CheckModLineVariant(modLine) then
+							if tagItem:CheckModLineVariant(modLine) then
 								for _, tag in ipairs(modLine.modTags or { }) do
 									itemTags[tag] = true
 								end
