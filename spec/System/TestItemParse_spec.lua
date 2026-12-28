@@ -1289,6 +1289,28 @@ describe("TestItemParse", function()
 		assert.are.equals(1, build.calcsTab.mainEnv.modDB:GetMultiplier("AffinityItemspeed"))
 	end)
 
+	it("counts Kalandra's Touch for the affinities of the opposite ring", function()
+		local physRing = "Rarity: Rare\nName\nIron Ring\n{tags:physical}Adds 5 to 10 Physical Damage to Attacks"
+		local kalandra = "Rarity: Unique\nKalandra's Touch\nRing\nReflects opposite Ring\nMirrored"
+		local function physicalItems(rings)
+			newBuild()
+			for slotName, raw in pairs(rings) do
+				local ring = new("Item"):Item(raw)
+				build.itemsTab:AddItem(ring)
+				build.itemsTab.slots[slotName]:SetSelItemId(ring.id)
+			end
+			build.buildFlag = true
+			runCallback("OnFrame")
+			return build.calcsTab.mainEnv.modDB:GetMultiplier("AffinityItemphysical")
+		end
+		assert.are.equals(1, physicalItems({ ["Ring 1"] = physRing }))
+		assert.are.equals(2, physicalItems({ ["Ring 1"] = physRing, ["Ring 2"] = kalandra }))
+		assert.are.equals(2, physicalItems({ ["Ring 1"] = kalandra, ["Ring 2"] = physRing }))
+		-- Nothing to reflect
+		assert.are.equals(0, physicalItems({ ["Ring 1"] = kalandra }))
+		assert.are.equals(0, physicalItems({ ["Ring 1"] = kalandra, ["Ring 2"] = kalandra }))
+	end)
+
 	it("multi-line rune mod", function()
 		-- Thruldana is Bow-only as well
 		local item = new("Item"):Item([[
