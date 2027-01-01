@@ -36,6 +36,7 @@ src/TreeData/**/*.txt
 src/TreeData/**/*.bat
 
 # PoB Trader
+src/TradeResults/
 *_currency_values.json
 
 # Timeless Jewels

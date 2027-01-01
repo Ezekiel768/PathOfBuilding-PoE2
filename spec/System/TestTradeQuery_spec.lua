@@ -105,6 +105,87 @@ describe("TradeQuery", function ()
 		end
 	end)
 
+	describe("saving results", function()
+		local dkjson = require "dkjson"
+		local originalOpen, originalMakeDir, originalUserPath, files
+
+		before_each(function()
+			originalOpen, originalMakeDir, originalUserPath = io.open, MakeDir, main.userPath
+			files = {}
+			MakeDir = function() end
+			main.userPath = "user/"
+			io.open = function(name, mode)
+				if mode == "w" then
+					return {
+						write = function(_, text) files[name] = text end,
+						close = function() end,
+					}
+				end
+				return files[name] and { close = function() end }
+			end
+			mock_tradeQuery.itemsTab.build = { buildName = "Test Build" }
+			mock_tradeQuery.pbRealm = "poe2"
+			mock_tradeQuery.pbLeague = "Standard"
+			mock_tradeQuery.pbCurrencyConversion = { poe2 = { Standard = { divine = 1, exalted = 0.25 } } }
+			mock_tradeQuery.slotTables = { { slotName = "Helmet" }, { slotName = "Jewel", nodeId = 36044 } }
+			mock_tradeQuery.resultTbl[1] = {
+				{ id = "a1", item_string = "Rarity: RARE\nBehemoth Hold\nChampion Helm", amount = 20, currency = "exalted",
+					trader = "SellerAccount", whisper = "@SellerCharacter Hi", priceType = "~b/o", weight = "0" },
+				{ id = "a2", item_string = "Rarity: RARE\nDoom Crown\nChampion Helm", amount = 3, currency = "unknown-orb",
+					trader = "SellerAccount", whisper = "@SellerCharacter Hi", priceType = "~b/o", weight = "0" },
+			}
+		end)
+
+		after_each(function()
+			io.open, MakeDir, main.userPath = originalOpen, originalMakeDir, originalUserPath
+		end)
+
+		local function savedTexts()
+			local texts = {}
+			for _, text in pairs(files) do
+				table.insert(texts, text)
+			end
+			return texts
+		end
+
+		it("writes items and prices without the seller", function()
+			assert.are.equal(1, mock_tradeQuery:SaveResults())
+			local name, text = next(files)
+			assert.is_truthy(name:match("^user/TradeResults/[%d%-_]+_Helmet%.json$"))
+			local contents = dkjson.decode(text)
+			assert.are.equal("Helmet", contents.slot)
+			assert.are.equal("Standard", contents.league)
+			assert.are.equal("Test Build", contents.build)
+			assert.same({
+				{ id = "a1", item = "Rarity: RARE\nBehemoth Hold\nChampion Helm", amount = 20, currency = "exalted", divine = 5 },
+				{ id = "a2", item = "Rarity: RARE\nDoom Crown\nChampion Helm", amount = 3, currency = "unknown-orb" },
+			}, contents.listings)
+			assert.is_nil(text:find("Seller", 1, true))
+		end)
+
+		it("names jewels by their socket", function()
+			mock_tradeQuery.resultTbl = { [2] = { { id = "b1", item_string = "Jewel", amount = 1, currency = "divine" } } }
+			mock_tradeQuery:SaveResults()
+			assert.are.equal("Jewel 36044", dkjson.decode(savedTexts()[1]).slot)
+		end)
+
+		it("saves a search once and never replaces a file", function()
+			assert.are.equal(1, mock_tradeQuery:SaveResults())
+			assert.are.equal(0, mock_tradeQuery:SaveResults())
+			mock_tradeQuery.resultTbl[1] = { { id = "a3", item_string = "Helm", amount = 1, currency = "divine" } }
+			assert.are.equal(1, mock_tradeQuery:SaveResults())
+			assert.are.equal(2, #savedTexts())
+		end)
+
+		it("reports a file that cannot be written", function()
+			io.open = function() return nil, "no access" end
+			local saved, errMsg = mock_tradeQuery:SaveResults()
+			assert.are.equal(0, saved)
+			assert.is_truthy(errMsg:find("no access", 1, true))
+			assert.are.equal(1, #mock_tradeQuery:GetUnsavedRows())
+		end)
+	end)
+
 	it("fits the OAuth clipboard status inside the login button", function()
 		local status = mock_tradeQuery:FormatOAuthLoginStatus(60)
 
