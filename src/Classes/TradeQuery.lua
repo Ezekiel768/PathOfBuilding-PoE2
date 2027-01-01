@@ -37,6 +37,8 @@ function TradeQueryClass:TradeQuery(itemsTab)
 	self.resultTbl = { }
 	self.sortedResultTbl = { }
 	self.itemIndexTbl = { }
+	-- the results table each row had when it was last saved to a file
+	self.savedResults = { }
 	-- tooltip acceleration tables
 	self.onlyWeightedBaseOutput = { }
 	self.lastComparedWeightList = { }
@@ -665,6 +667,24 @@ Highest Weight - Displays the order retrieved from trade]]
 		main:ClosePopup()
 	end)
 
+	self.controls.saveResults = new("ButtonControl"):ButtonControl({ "BOTTOMLEFT", nil, "BOTTOMLEFT" }, { pane_margins_horizontal, -pane_margins_vertical, 110, row_height }, "Save results", function()
+		local saved, errMsg = self:SaveResults()
+		if errMsg then
+			self:SetNotice(self.controls.pbNotice, colorCodes.NEGATIVE .. errMsg)
+		else
+			self:SetNotice(self.controls.pbNotice, s_format("^7Saved %d %s", saved, saved == 1 and "search" or "searches"))
+		end
+	end)
+	self.controls.saveResults.enabled = function()
+		return next(self:GetUnsavedRows()) ~= nil
+	end
+	self.controls.saveResults.tooltipFunc = function(tooltip)
+		tooltip:Clear()
+		tooltip:AddLine(16, "Saves the found items and their prices, one file for each search, to:")
+		tooltip:AddLine(16, self:GetResultsFolder())
+		tooltip:AddLine(16, "The files do not contain your login or the names of sellers.")
+	end
+
 	self.controls.pbNotice = new("LabelControl"):LabelControl({ "BOTTOMRIGHT", nil, "BOTTOMRIGHT" }, { -row_height - pane_margins_vertical - row_vertical_padding, -pane_margins_vertical, 300, row_height }, "")
 
 	-- used in PopupDialog:Draw()
@@ -1108,6 +1128,82 @@ function TradeQueryClass:FilterToSafeItems(itemEntries, slotName)
 	end
 	return itemsSafe
 end
+
+---@return string
+function TradeQueryClass:GetResultsFolder()
+	return main.userPath .. "TradeResults/"
+end
+
+-- rows with search results that have not been saved yet
+---@return integer[]
+function TradeQueryClass:GetUnsavedRows()
+	local rows = { }
+	for row_idx, results in pairs(self.resultTbl) do
+		if results[1] and self.slotTables[row_idx] and self.savedResults[row_idx] ~= results then
+			t_insert(rows, row_idx)
+		end
+	end
+	t_sort(rows)
+	return rows
+end
+
+-- contents of a results file. only the listed fields are copied, so that the
+-- seller's account name and whisper never end up in the file
+---@param row_idx integer
+---@return table
+function TradeQueryClass:GetResultsForFile(row_idx)
+	local slotTbl = self.slotTables[row_idx]
+	local nodeId = slotTbl.nodeId or slotTbl.selectedJewelNodeId
+	local listings = { }
+	for _, result in ipairs(self.resultTbl[row_idx]) do
+		t_insert(listings, {
+			id = result.id,
+			item = result.item_string,
+			amount = result.amount,
+			currency = result.currency,
+			divine = result.currency and result.amount and self:ConvertCurrencyToDivs(result.currency, result.amount),
+		})
+	end
+	return {
+		slot = nodeId and "Jewel " .. tostring(nodeId) or slotTbl.fullName or slotTbl.slotName,
+		league = self.pbLeague,
+		time = os.date("%Y-%m-%d %H:%M:%S"),
+		build = self.itemsTab.build and self.itemsTab.build.buildName,
+		listings = listings,
+	}
+end
+
+-- writes every unsaved search to its own file, without replacing older files
+---@return integer saved number of files written
+---@return string? errMsg
+function TradeQueryClass:SaveResults()
+	local folder = self:GetResultsFolder()
+	MakeDir(folder)
+	local saved = 0
+	for _, row_idx in ipairs(self:GetUnsavedRows()) do
+		local contents = self:GetResultsForFile(row_idx)
+		local baseName = folder .. os.date("%Y-%m-%d_%H%M%S") .. "_" .. contents.slot:gsub("[^%w]+", "-")
+		local fileName = baseName .. ".json"
+		local copy = 2
+		local existing = io.open(fileName, "r")
+		while existing do
+			existing:close()
+			fileName = baseName .. "_" .. copy .. ".json"
+			copy = copy + 1
+			existing = io.open(fileName, "r")
+		end
+		local file, errMsg = io.open(fileName, "w")
+		if not file then
+			return saved, "Could not save results: " .. tostring(errMsg)
+		end
+		file:write(dkjson.encode(contents, { indent = true }))
+		file:close()
+		self.savedResults[row_idx] = self.resultTbl[row_idx]
+		saved = saved + 1
+	end
+	return saved
+end
+
 -- Method to generate pane elements for each item slot
 function TradeQueryClass:PriceItemRowDisplay(row_idx, top_pane_alignment_ref, row_vertical_padding, row_height)
 	local controls = self.controls
