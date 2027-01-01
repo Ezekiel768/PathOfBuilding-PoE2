@@ -2526,6 +2526,34 @@ return function(mod, flag, skill)
 ["spells_impale_on_hit_%_chance"] = {
 	mod("ImpaleChance", "BASE", nil, 0, KeywordFlag.Spell)
 },
+["inflict_impale_X_times_on_hit"] = {
+	mod("ImpaleCount", "BASE", nil)
+},
+["inflict_X_impales_on_hit_per_monster_power"] = {
+	mod("ImpaleCountPerMonsterPower", "BASE", nil),
+	flag("UsesMonsterPower")
+},
+["active_skill_impale_magnitude_+%_final"] = {
+	mod("ImpaleEffect", "MORE", nil)
+},
+["impale_magnitude_+%"] = {
+	mod("ImpaleEffect", "INC", nil)
+},
+["cannot_impale"] = {
+	flag("CannotImpale")
+},
+["cannot_extract_impale"] = {
+	flag("CannotExtractImpale")
+},
+["spells_can_extract_impale"] = {
+	flag("SpellsCanExtractImpale")
+},
+["impales_are_spectral"] = {
+	flag("ImpalesAreSpectral")
+},
+["extract_up_to_X_additional_impale_stacks_on_hit"] = {
+	mod("ImpaleExtraExtract", "BASE", nil)
+},
 ["impale_debuff_effect_+%"] = {
 	mod("ImpaleEffect", "INC", nil)
 },

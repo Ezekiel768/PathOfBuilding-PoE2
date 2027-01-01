@@ -2363,6 +2363,20 @@ function calcs.perform(env, skipEHP)
 		end
 	end
 
+	-- Impales on the enemy default to the maximum if any skill inflicts them, and never exceed it
+	local impaleStacksMax = modDB:Sum("BASE", nil, "ImpaleStacksMax")
+	if not enemyDB:HasMod("BASE", nil, "Multiplier:ImpaleStacks") then
+		local hasImpales = modDB:Sum("BASE", nil, "ConfigImpaleMagnitude") > 0
+		for _, activeSkill in ipairs(env.player.activeSkillList) do
+			hasImpales = hasImpales or calcs.canInflictImpale(activeSkill)
+		end
+		if hasImpales then
+			enemyDB:NewMod("Multiplier:ImpaleStacks", "BASE", impaleStacksMax, "Config", { type = "Condition", var = "Combat" })
+		end
+	elseif enemyDB:Sum("BASE", nil, "Multiplier:ImpaleStacks") > impaleStacksMax then
+		enemyDB:ReplaceMod("Multiplier:ImpaleStacks", "BASE", impaleStacksMax, "Config", { type = "Condition", var = "Combat" })
+	end
+
 	-- To support maximum sustainable stages for the following skills we need to get the data from already
 	-- computed cached versions to satisfy the order of operations.
 	-- See: https://github.com/PathOfBuildingCommunity/PathOfBuilding/pull/5164
@@ -3470,16 +3484,6 @@ function calcs.perform(env, skipEHP)
 		if slot.minionBuffModList then
 			env.minion.modDB:AddList(slot.minionBuffModList)
 		end
-	end
-
-	-- Fix the configured impale stacks on the enemy
-	-- 		If the config is missing (blank), then use the maximum number of stacks
-	--		If the config is larger than the maximum number of stacks, replace it with the correct maximum
-	local maxImpaleStacks = modDB:Sum("BASE", nil, "ImpaleStacksMax") * (1 + modDB:Sum("BASE", nil, "ImpaleAdditionalDurationChance") / 100)
-	if not enemyDB:HasMod("BASE", nil, "Multiplier:ImpaleStacks") then
-		enemyDB:NewMod("Multiplier:ImpaleStacks", "BASE", maxImpaleStacks, "Config", { type = "Condition", var = "Combat" })
-	elseif enemyDB:Sum("BASE", nil, "Multiplier:ImpaleStacks") > maxImpaleStacks then
-		enemyDB:ReplaceMod("Multiplier:ImpaleStacks", "BASE", maxImpaleStacks, "Config", { type = "Condition", var = "Combat" })
 	end
 
 	-- Check for extra auras
