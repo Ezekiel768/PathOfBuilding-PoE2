@@ -1580,8 +1580,14 @@ Huge sets the radius to 11.
 	{ var = "conditionImpaledRecently", type = "check", ifCond = "ImpaledRecently", label = "Impaled an enemy recently?", apply = function(val, modList, enemyModLIst)
 		modList:NewMod("Condition:ImpaledRecently", "FLAG", true, "Config", { type = "Condition", var = "Combat" })
 	end },
-	{ var = "multiplierImpalesOnEnemy", type = "countAllowZero", label = "# of Impales on enemy (if not maximum):", ifFlag = "impale", apply = function(val, modList, enemyModList)
+	{ var = "multiplierImpalesOnEnemy", type = "countAllowZero", label = "# of Impales on enemy (if not maximum):", ifMod = { "ImpaleCount", "ImpaleChance", "ImpaleCountPerMonsterPower", "ConfigImpaleMagnitude" }, tooltip = "Defaults to the maximum if any of your skills Impales.\nEach Extraction removes an Impale, so compare Impales Inflicted and Extracted per second to see what you can sustain.", apply = function(val, modList, enemyModList)
 		enemyModList:NewMod("Multiplier:ImpaleStacks", "BASE", val, "Config", { type = "Condition", var = "Combat" })
+	end },
+	{ var = "impaleMagnitude", type = "count", label = "Damage stored in each Impale on enemy:", ifSkillFlag = "attack", tooltip = "Physical damage added to a hit when it Extracts an Impale.\nIf not set, the strongest Impale that your enabled skills inflict is used.", apply = function(val, modList, enemyModList)
+		modList:NewMod("ConfigImpaleMagnitude", "BASE", val, "Config")
+	end },
+	{ var = "multiplierImpalesExtracted", type = "count", label = "# of Impales Extracted in the past 8 seconds:", ifMult = "ImpaleExtractedPast8Sec", apply = function(val, modList, enemyModList)
+		modList:NewMod("Multiplier:ImpaleExtractedPast8Sec", "BASE", val, "Config", { type = "Condition", var = "Combat" })
 	end },
 	{ var = "multiplierFragileRegrowth", type = "count", label = "# of Fragile Regrowth Stacks:", ifMult = "FragileRegrowthCount", apply = function(val, modList, enemyModList)
 		modList:NewMod("Multiplier:FragileRegrowthCount", "BASE", m_min(val,10), "Config", { type = "Condition", var = "Combat" })
